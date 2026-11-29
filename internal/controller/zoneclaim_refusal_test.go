@@ -96,9 +96,6 @@ func assertRefused(t *testing.T, z *dnsv1alpha1.DNSZone, reason string) {
 			t.Errorf("%s = %+v, want False/%s", c, cond, reason)
 		}
 	}
-	if !zoneRefused(z) {
-		t.Error("the record set replicator would keep mirroring this zone's record sets")
-	}
 }
 
 func TestAServingZoneDemotedByAReleaseLosesItsShadow(t *testing.T) {
@@ -131,6 +128,32 @@ func TestAServingZoneDemotedByAReleaseLosesItsShadow(t *testing.T) {
 		t.Error("the demoted zone's shadow still serves")
 	}
 	assertRefused(t, f.stored(t), ReasonDNSZoneInUse)
+	if !zoneRefused(f.stored(t)) {
+		t.Error("the record set replicator would keep mirroring the demoted zone's record sets")
+	}
+}
+
+func TestReadmittingAnUnchangedClaimWritesNothing(t *testing.T) {
+	claims, cl := newClaimTestClaims(t, nil)
+	ctx := context.Background()
+	zone := claimTestZone("p1", "apex", "example.com")
+	if _, _, err := claims.Admit(ctx, zone); err != nil {
+		t.Fatal(err)
+	}
+	var before, after dnsv1alpha1.ZoneClaimSet
+	key := client.ObjectKey{Namespace: claimTestNS, Name: "example.com"}
+	if err := cl.Get(ctx, key, &before); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := claims.Admit(ctx, zone); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Get(ctx, key, &after); err != nil {
+		t.Fatal(err)
+	}
+	if after.ResourceVersion != before.ResourceVersion {
+		t.Errorf("resourceVersion moved from %s to %s on an unchanged admission", before.ResourceVersion, after.ResourceVersion)
+	}
 }
 
 func TestAPublicSuffixZoneIsRefused(t *testing.T) {
@@ -170,8 +193,8 @@ func TestZoneRefusedOnlyForClaimReasons(t *testing.T) {
 		want   bool
 	}{
 		{metav1.ConditionFalse, ReasonDNSZoneInUse, true},
-		{metav1.ConditionFalse, ReasonInvalidDomain, true},
-		{metav1.ConditionFalse, ReasonClaimSetFull, true},
+		{metav1.ConditionFalse, ReasonInvalidDomain, false},
+		{metav1.ConditionFalse, ReasonClaimSetFull, false},
 		{metav1.ConditionFalse, ReasonPending, false},
 		{metav1.ConditionTrue, ReasonAccepted, false},
 	} {

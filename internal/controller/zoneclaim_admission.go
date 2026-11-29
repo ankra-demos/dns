@@ -10,6 +10,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -87,7 +88,8 @@ func (z *ZoneClaims) Admit(ctx context.Context, claim dnsv1alpha1.ZoneClaimEntry
 			return err
 		}
 		now := z.timeNow()
-		entries := set.Spec.Entries
+		read := set.Spec.Entries
+		entries := read
 		i := slices.IndexFunc(entries, func(e dnsv1alpha1.ZoneClaimEntry) bool { return boundTo(e, claim.Zone) })
 		if i < 0 {
 			if len(entries) >= z.MaxEntries {
@@ -122,9 +124,11 @@ func (z *ZoneClaims) Admit(ctx context.Context, claim dnsv1alpha1.ZoneClaimEntry
 				i--
 			}
 		}
-		set.Spec.Entries = entries
-		if err := z.write(ctx, set, exists); err != nil {
-			return err
+		if !exists || !apiequality.Semantic.DeepEqual(read, entries) {
+			set.Spec.Entries = entries
+			if err := z.write(ctx, set, exists); err != nil {
+				return err
+			}
 		}
 		entry = entries[i]
 		blocker = nil
@@ -316,9 +320,5 @@ func zoneRefused(zone *dnsv1alpha1.DNSZone) bool {
 	if accepted == nil || accepted.Status != metav1.ConditionFalse {
 		return false
 	}
-	switch accepted.Reason {
-	case ReasonDNSZoneInUse, ReasonInvalidDomain, ReasonClaimSetFull:
-		return true
-	}
-	return false
+	return accepted.Reason == ReasonDNSZoneInUse
 }

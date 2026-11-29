@@ -256,11 +256,12 @@ requeues each set at its earliest `reservedUntil` to expire reservations.
 
 A `Contested` entry has no shadow zone. When a zone that was serving becomes
 `Contested`, after a handover or a release, its shadow is deleted. Its records
-stay upstream, so its project can still export them. The record set replicator
-mirrors them into the authoritative cluster, but the downstream record set
-controller programs a record set only through its own project's shadow zone,
-so a contested project's records never reach the backend zone that another
-project serves.
+stay upstream, so its project can still export them. The zone is refused
+before its shadow is deleted, and the record set replicator doesn't mirror the
+record sets of a refused zone into the authoritative cluster; it retries them
+every minute. The downstream record set controller also programs a record set
+only through its own project's shadow zone, so a contested project's records
+never reach the backend zone that another project serves.
 
 ## The verification gate
 
