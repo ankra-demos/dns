@@ -221,6 +221,40 @@ func TestEvaluateZoneClaimsIsRepeatable(t *testing.T) {
 	}
 }
 
+func TestEvaluateZoneClaimsAppendNeverChangesEarlierEntries(t *testing.T) {
+	pool := []dnsv1alpha1.ZoneClaimEntry{
+		claim("example.com", "p1"),
+		claim("example.com", "p2"),
+		claim("shop.example.com", "p1"),
+		claim("shop.example.com", "p2"),
+		claim("a.shop.example.com", "p3"),
+		preexisting(claim("example.com", "p1")),
+		preexisting(claim("shop.example.com", "p2")),
+		zoneless(claim("shop.example.com", "p3")),
+		seeded("example.com"),
+		preexisting(seeded("shop.example.com")),
+	}
+	var walk func(prefix []dnsv1alpha1.ZoneClaimEntry)
+	walk = func(prefix []dnsv1alpha1.ZoneClaimEntry) {
+		before := evaluateZoneClaims(prefix, claimNow)
+		for _, next := range pool {
+			after := evaluateZoneClaims(append(prefix[:len(prefix):len(prefix)], next), claimNow)
+			for i := range before {
+				b := claimOutcome{state: before[i].State, reason: before[i].Reason, blockedBy: before[i].BlockedBy}
+				a := claimOutcome{state: after[i].State, reason: after[i].Reason, blockedBy: after[i].BlockedBy}
+				if a != b {
+					t.Fatalf("appending %s to %d entries changed entry %d (%s) from %+v to %+v", next.Name, len(prefix), i, prefix[i].Name, b, a)
+				}
+			}
+			requireValidZoneClaim(t, after[len(after)-1])
+			if len(prefix) < 3 {
+				walk(append(prefix[:len(prefix):len(prefix)], next))
+			}
+		}
+	}
+	walk(nil)
+}
+
 func TestEvaluateZoneClaimsStampsSinceOnStateChange(t *testing.T) {
 	incumbent := claim("example.com", "p1")
 	incumbent.State = dnsv1alpha1.ZoneClaimActive
