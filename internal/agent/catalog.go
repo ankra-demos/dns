@@ -218,12 +218,14 @@ var catalog = []ReasonInfo{
 	// --------------------------------------------------------------- platform
 	{
 		Reason:         sharedutil.ReasonDNSZoneInUse,
-		ConditionTypes: []string{sharedutil.CondAccepted},
-		Actionability:  ActionabilityPlatform,
-		Explanation: "Another zone already owns this domain in Datum's records, so this one cannot be " +
-			"provisioned. When zone claims are on, the status message instead says that another " +
-			"project's zone holds this name, a parent of it, or a child of it.",
-		Remediation: remediationEscalate,
+		ConditionTypes: []string{sharedutil.CondAccepted, sharedutil.CondProgrammed},
+		Actionability:  ActionabilityUser,
+		Explanation: "Another zone already holds this domain, so this one is not served. When zone " +
+			"claims are on, the message says whether the other zone holds the same name, a parent, " +
+			"or a child, and this zone is retried every minute and starts serving once that zone is " +
+			"deleted. When zone claims are off, it is not retried.",
+		Remediation: "If the zone holding the domain is yours, delete it or use a different domain. " +
+			"Otherwise this zone waits for the other zone to be deleted.",
 	},
 	{
 		Reason:         sharedutil.ReasonClaimSetFull,

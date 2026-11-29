@@ -301,7 +301,7 @@ func diagnosisFixtures() map[string]Diagnosis {
 		condAt(sharedutil.CondProgrammed, "False", sharedutil.ReasonPending, "waiting", stale)))
 
 	out["zone-platform"] = DiagnoseZoneAt(stagingNow, zone("example.com",
-		cond(sharedutil.CondAccepted, "False", sharedutil.ReasonDNSZoneInUse, "already claimed")))
+		cond(sharedutil.CondAccepted, "False", sharedutil.ReasonClaimSetFull, "claim set full")))
 
 	notOwner := recordSet("www", []dnsv1alpha1.RecordEntry{{Name: "www"}},
 		ownerStatus("www.example.com.", cond(sharedutil.CondProgrammed, "False", sharedutil.ReasonNotOwner, "taken")))
