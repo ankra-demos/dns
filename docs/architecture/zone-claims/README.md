@@ -59,8 +59,10 @@ Tenants see the outcome only as conditions on their `DNSZone`.
 
 A `ZoneClaimSet` is a namespaced custom resource in the accounting namespace of
 the authoritative cluster. Its name is the zone's **registered domain**, the
-public suffix plus one label (`publicsuffix.EffectiveTLDPlusOne`), lowercased,
-without a trailing dot. Every name in a subtree shares its registered domain,
+public suffix plus one label, lowercased, without a trailing dot. Only the
+ICANN section of the public suffix list counts. Private-section suffixes, such
+as `github.io`, are registered by their owners, so a zone under one belongs to
+the set for the suffix itself. Every name in a subtree shares its registered domain,
 so every claim that could conflict with another lives in the same object.
 
 The resource is in `dns.networking.miloapis.com/v1alpha1`, but it's installed
@@ -178,7 +180,8 @@ order and keep a list of blockers:
       `e` is `Contested` with reason `DuplicateZoneInProject`.
    2. Otherwise, find the earliest blocker `b` that overlaps `e`, belongs to a
       different project, and doesn't permit `e` through a grant. If both have
-      `preexistingOverlap`, they don't block each other.
+      `preexistingOverlap`, they don't block each other, and the search moves
+      on to the next blocker.
    3. If there's a `b`, `e` is `Contested`, with `blockedBy: b.name` and reason
       `ClaimedByAnotherProject`, `ParentClaimedByAnotherProject`, or
       `ChildClaimedByAnotherProject`.
