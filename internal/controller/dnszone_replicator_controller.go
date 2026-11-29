@@ -261,6 +261,9 @@ func (r *DNSZoneReplicator) Reconcile(ctx context.Context, req mcreconcile.Reque
 				upstream.Name,
 			)
 		}
+		if r.ZoneClaims != nil {
+			return ctrl.Result{RequeueAfter: zoneClaimRetryInterval}, nil
+		}
 		return ctrl.Result{}, nil
 	}
 	if r.ZoneClaims != nil {
