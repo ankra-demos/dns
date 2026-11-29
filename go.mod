@@ -15,7 +15,7 @@ require (
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
 	github.com/stretchr/testify v1.12.1
-	github.com/weppos/publicsuffix-go v0.50.4-0.20260918082853-3c3d7dc4a0cb
+	github.com/weppos/publicsuffix-go v0.50.4
 	go.datum.net/datumctl v0.23.3
 	go.datum.net/network-services-operator v0.34.2
 	go.miloapis.com/milo v0.36.29
