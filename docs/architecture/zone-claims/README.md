@@ -59,9 +59,12 @@ Tenants see the outcome only as conditions on their `DNSZone`.
 
 A `ZoneClaimSet` is a namespaced custom resource in the accounting namespace of
 the authoritative cluster. Its name is the zone's **registered domain**, the
-public suffix plus one label (`publicsuffix.EffectiveTLDPlusOne`), lowercased,
-without a trailing dot. Every name in a subtree shares its registered domain,
-so every claim that could conflict with another lives in the same object.
+public suffix plus one label, lowercased, without a trailing dot. Only the
+ICANN section of the public suffix list counts. Private-section suffixes, such
+as `github.io`, are registered by their owners, so a zone under one belongs to
+the set for the suffix itself. Every name in a subtree shares its registered
+domain, so every claim that could conflict with another lives in the same
+object.
 
 The resource is in `dns.networking.miloapis.com/v1alpha1`, but it's installed
 only in the authoritative cluster and isn't part of the tenant API.
@@ -178,7 +181,8 @@ order and keep a list of blockers:
       `e` is `Contested` with reason `DuplicateZoneInProject`.
    2. Otherwise, find the earliest blocker `b` that overlaps `e`, belongs to a
       different project, and doesn't permit `e` through a grant. If both have
-      `preexistingOverlap`, they don't block each other.
+      `preexistingOverlap`, they don't block each other, and the search moves
+      on to the next blocker.
    3. If there's a `b`, `e` is `Contested`, with `blockedBy: b.name` and reason
       `ClaimedByAnotherProject`, `ParentClaimedByAnotherProject`, or
       `ChildClaimedByAnotherProject`.
@@ -409,9 +413,12 @@ builds the set from them:
   time it binds its entry.
 - Imported entries from different projects that overlap are all marked
   `preexistingOverlap`, so a parent and a child that both serve before claim
-  sets are turned on keep serving. A metric counts these entries for review. An
-  entry keeps `preexistingOverlap` for as long as it exists, including while
-  it's `Reserved`, so deleting one of the zones never stops the other.
+  sets are turned on keep serving. An operator-seeded entry counts as its own
+  project here, so a zone that already serves under a seeded name keeps
+  serving, while every new claim under it stays blocked. A metric counts these
+  entries for review. An entry keeps `preexistingOverlap` for as long as it
+  exists, including while it's `Reserved`, so deleting one of the zones never
+  stops the other.
 
 While the setting is on, the replicator keeps writing the exact-name ConfigMap
 for each admitted zone and deletes it with the zone. Turning the setting off
