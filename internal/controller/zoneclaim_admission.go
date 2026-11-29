@@ -30,8 +30,6 @@ var (
 	errClaimSetFull  = errors.New("claim set is full")
 )
 
-// ZoneClaims admits zones through the ZoneClaimSet for their registered
-// domain in the authoritative cluster.
 type ZoneClaims struct {
 	// Reader must be uncached: every update is guarded by the resourceVersion
 	// it read.
@@ -54,8 +52,6 @@ func (z *ZoneClaims) timeNow() metav1.Time {
 	return metav1.Now()
 }
 
-// zoneClaimFor builds the entry a zone binds, using its cluster name as its
-// project until claims carry the project itself.
 func zoneClaimFor(cluster string, zone *dnsv1alpha1.DNSZone) dnsv1alpha1.ZoneClaimEntry {
 	cluster = zoneOwnerKey(cluster)
 	return dnsv1alpha1.ZoneClaimEntry{
@@ -80,8 +76,6 @@ func boundTo(e dnsv1alpha1.ZoneClaimEntry, zone *dnsv1alpha1.ZoneClaimZone) bool
 	return e.Zone.Cluster == zone.Cluster && e.Zone.Namespace == zone.Namespace && e.Zone.Name == zone.Name
 }
 
-// Admit binds or appends the zone's entry, evaluates the set, and returns the
-// zone's entry with the entry that blocks it, if any.
 func (z *ZoneClaims) Admit(ctx context.Context, claim dnsv1alpha1.ZoneClaimEntry) (entry dnsv1alpha1.ZoneClaimEntry, blocker *dnsv1alpha1.ZoneClaimEntry, err error) {
 	setName, err := registeredDomain(claim.Name)
 	if err != nil {
@@ -142,7 +136,6 @@ func (z *ZoneClaims) Admit(ctx context.Context, claim dnsv1alpha1.ZoneClaimEntry
 	return entry, blocker, err
 }
 
-// Release removes the zone's entry so the next waiting entry can be admitted.
 func (z *ZoneClaims) Release(ctx context.Context, claim dnsv1alpha1.ZoneClaimEntry) error {
 	setName, err := registeredDomain(claim.Name)
 	if err != nil {
