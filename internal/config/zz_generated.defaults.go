@@ -36,4 +36,7 @@ func SetObjectDefaults_DNSOperator(in *DNSOperator) {
 			panic(err)
 		}
 	}
+	if in.Controllers.DNSZoneReplicator.ZoneClaims.MaxEntries == 0 {
+		in.Controllers.DNSZoneReplicator.ZoneClaims.MaxEntries = 256
+	}
 }

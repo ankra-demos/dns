@@ -46,6 +46,8 @@ const (
 	ReasonPDNSError                 = "PDNSError"
 	ReasonConflict                  = "Conflict"
 	ReasonPendingDomainVerification = "PendingDomainVerification"
+	ReasonInvalidDomain             = "InvalidDomain"
+	ReasonClaimSetFull              = "ClaimSetFull"
 )
 
 const (

@@ -97,6 +97,14 @@ rules:
   - patch
   - update
 - apiGroups:
+  - dns.networking.miloapis.com
+  resources:
+  - zoneclaimsets
+  verbs:
+  - create
+  - get
+  - update
+- apiGroups:
   - events.k8s.io
   resources:
   - events

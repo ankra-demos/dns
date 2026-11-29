@@ -24,6 +24,8 @@ func TestCatalogCoversEveryKnownReason(t *testing.T) {
 		sharedutil.ReasonPDNSError,
 		sharedutil.ReasonConflict,
 		sharedutil.ReasonPendingDomainVerification,
+		sharedutil.ReasonInvalidDomain,
+		sharedutil.ReasonClaimSetFull,
 	}
 	for _, reason := range want {
 		if _, ok := ExplainReason(reason); !ok {

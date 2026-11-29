@@ -221,8 +221,24 @@ var catalog = []ReasonInfo{
 		ConditionTypes: []string{sharedutil.CondAccepted},
 		Actionability:  ActionabilityPlatform,
 		Explanation: "Another zone already owns this domain in Datum's records, so this one cannot be " +
-			"provisioned. This is not something a customer can see or cause from their own project.",
+			"provisioned. When zone claims are on, the status message instead says that another " +
+			"project's zone holds this name, a parent of it, or a child of it.",
 		Remediation: remediationEscalate,
+	},
+	{
+		Reason:         sharedutil.ReasonClaimSetFull,
+		ConditionTypes: []string{sharedutil.CondAccepted, sharedutil.CondProgrammed},
+		Actionability:  ActionabilityPlatform,
+		Explanation: "The registered domain this zone belongs to already holds the most zones Datum " +
+			"records for one domain, so this zone cannot be admitted. It is retried every minute.",
+		Remediation: remediationEscalate,
+	},
+	{
+		Reason:         sharedutil.ReasonInvalidDomain,
+		ConditionTypes: []string{sharedutil.CondAccepted, sharedutil.CondProgrammed},
+		Actionability:  ActionabilityUser,
+		Explanation:    "The zone's name is a public suffix, such as co.uk, which no single zone can claim.",
+		Remediation:    "Create the zone for a domain registered under the suffix instead, such as example.co.uk.",
 	},
 }
 

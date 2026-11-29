@@ -257,8 +257,10 @@ requeues each set at its earliest `reservedUntil` to expire reservations.
 A `Contested` entry has no shadow zone. When a zone that was serving becomes
 `Contested`, after a handover or a release, its shadow is deleted. Its records
 stay upstream, so its project can still export them. The record set replicator
-mirrors record sets only for a zone that's `Accepted=True`, so a contested
-project's records never reach the backend zone that another project serves.
+mirrors them into the authoritative cluster, but the downstream record set
+controller programs a record set only through its own project's shadow zone,
+so a contested project's records never reach the backend zone that another
+project serves.
 
 ## The verification gate
 
@@ -460,7 +462,7 @@ setting.
 |-------|---------|-------------|
 | `controllers.dnsZoneReplicator.zoneClaims.enabled` | `false` | Admit zones through claim sets. Off: admit by exact name with accounting ConfigMaps. |
 | `controllers.dnsZoneReplicator.zoneClaims.reservationPeriod` | `0` | How long a deleted zone's name stays reserved for its project. `0` turns reservations off. |
-| `controllers.dnsZoneReplicator.zoneClaims.maxEntries` | `256` | The most entries one claim set holds. |
+| `controllers.dnsZoneReplicator.zoneClaims.maxEntries` | `256` | The most entries one claim set holds, from 1 to 1024. The `ZoneClaimSet` schema holds at most 1024, and the operator refuses to start with a larger value. |
 | `controllers.dnsZoneReplicator.grants.enabled` | `false` | Honor grants and handovers in `spec.grants`. |
 | `controllers.dnsZoneReplicator.requireDomainVerification` | `true` | Wait for a verified `Domain` before serving an `Active` zone. The operator refuses to start with `false` while `zoneClaims.enabled` is `false`. |
 

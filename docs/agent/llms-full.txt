@@ -34,7 +34,7 @@ Reasons on Programmed fall into a few buckets:
   PendingDomainVerification (but see below — this one still needs the
   customer to act on a different object).
 - Needs a person to act, and never clears by itself: NotOwner, Conflict,
-  DNSZoneInUse.
+  DNSZoneInUse, InvalidDomain, ClaimSetFull.
 - Depends on the message: PDNSError. The same reason covers a value the
   customer typed wrong, a zone still coming up, and a backend hiccup —
   read the message, don't stop at the reason code.
