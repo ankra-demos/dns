@@ -56,6 +56,9 @@ type ZoneClaimsConfig struct {
 const MaxZoneClaimEntries = 1024
 
 func (c ZoneClaimsConfig) Validate() error {
+	if !c.Enabled {
+		return nil
+	}
 	if c.MaxEntries < 1 || c.MaxEntries > MaxZoneClaimEntries {
 		return fmt.Errorf("controllers.dnsZoneReplicator.zoneClaims.maxEntries must be from 1 to %d, got %d", MaxZoneClaimEntries, c.MaxEntries)
 	}

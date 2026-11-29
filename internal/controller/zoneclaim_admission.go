@@ -224,7 +224,9 @@ func zoneClaimMessage(e dnsv1alpha1.ZoneClaimEntry, blocker *dnsv1alpha1.ZoneCla
 }
 
 // admitZoneClaim reports admitted=false when the zone must not be served, after
-// recording why on the zone.
+// recording why on the zone. The refusal is recorded before the shadow is
+// deleted so the record set replicator stops recreating the shadow's record
+// sets.
 func (r *DNSZoneReplicator) admitZoneClaim(ctx context.Context, c client.Client, strategy downstreamclient.ResourceStrategy, events EventClient, cluster string, upstream *dnsv1alpha1.DNSZone) (ctrl.Result, bool, error) {
 	entry, blocker, err := r.ZoneClaims.Admit(ctx, zoneClaimFor(cluster, upstream))
 	switch {
@@ -237,10 +239,10 @@ func (r *DNSZoneReplicator) admitZoneClaim(ctx context.Context, c client.Client,
 	case err != nil:
 		return ctrl.Result{}, false, err
 	case entry.State != dnsv1alpha1.ZoneClaimActive:
-		if err := r.deleteShadowZone(ctx, strategy, upstream); err != nil {
+		if err := r.refuseZone(ctx, c, events, upstream, ReasonDNSZoneInUse, zoneClaimMessage(entry, blocker)); err != nil {
 			return ctrl.Result{}, false, err
 		}
-		return ctrl.Result{RequeueAfter: zoneClaimRetryInterval}, false, r.refuseZone(ctx, c, events, upstream, ReasonDNSZoneInUse, zoneClaimMessage(entry, blocker))
+		return ctrl.Result{RequeueAfter: zoneClaimRetryInterval}, false, r.deleteShadowZone(ctx, strategy, upstream)
 	}
 	return ctrl.Result{}, true, nil
 }
@@ -303,7 +305,20 @@ func (r *DNSZoneReplicator) zoneGone(ctx context.Context, zone dnsv1alpha1.ZoneC
 		return true, nil
 	}
 	if err != nil {
-		return false, err
+		log.FromContext(ctx).V(1).Info("cannot read a blocking zone; keeping its claim", "zone", zone, "error", err.Error())
+		return false, nil
 	}
 	return zone.UID != "" && string(current.UID) != zone.UID, nil
+}
+
+func zoneRefused(zone *dnsv1alpha1.DNSZone) bool {
+	accepted := apimeta.FindStatusCondition(zone.Status.Conditions, CondAccepted)
+	if accepted == nil || accepted.Status != metav1.ConditionFalse {
+		return false
+	}
+	switch accepted.Reason {
+	case ReasonDNSZoneInUse, ReasonInvalidDomain, ReasonClaimSetFull:
+		return true
+	}
+	return false
 }

@@ -213,7 +213,7 @@ Consequences:
 </p>
 
 With `zoneClaims.enabled` on, the replicator's `DNSZone` reconcile admits a zone
-in `ensureZoneClaim`:
+in `admitZoneClaim`:
 
 1. Compute the registered domain. If there's none, refuse with `InvalidDomain`.
 2. Get the claim set with the uncached reader. If it doesn't exist, build it
@@ -401,7 +401,7 @@ With `zoneClaims.enabled` off, the replicator admits zones by exact name:
 name in the accounting namespace, with `owner: <cluster>/<namespace>/<zone>`.
 
 With the setting on, the replicator builds claim sets from those ConfigMaps
-lazily. When `ensureZoneClaim` finds no claim set for a registered domain, it
+lazily. When `admitZoneClaim` finds no claim set for a registered domain, it
 lists the accounting ConfigMaps whose names are that domain or under it and
 builds the set from them:
 

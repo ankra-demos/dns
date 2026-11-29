@@ -61,7 +61,13 @@ const dnsZoneFinalizer = "dns.networking.miloapis.com/finalize-dnszone"
 // +kubebuilder:rbac:groups=core,resources=configmaps,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
-func (r *DNSZoneReplicator) Reconcile(ctx context.Context, req mcreconcile.Request) (ctrl.Result, error) {
+func (r *DNSZoneReplicator) Reconcile(ctx context.Context, req mcreconcile.Request) (result ctrl.Result, err error) {
+	admitted := false
+	defer func() {
+		if admitted && err == nil && result.IsZero() {
+			result.RequeueAfter = zoneClaimRetryInterval
+		}
+	}()
 	lg := log.FromContext(ctx).WithValues("cluster", req.ClusterName, "namespace", req.Namespace, "name", req.Name)
 	ctx = log.IntoContext(ctx, lg)
 	lg.V(1).Info("reconcile start")
@@ -258,9 +264,12 @@ func (r *DNSZoneReplicator) Reconcile(ctx context.Context, req mcreconcile.Reque
 		return ctrl.Result{}, nil
 	}
 	if r.ZoneClaims != nil {
-		if res, admitted, err := r.admitZoneClaim(ctx, upstreamCl.GetClient(), strategy, eventClient, string(req.ClusterName), &upstream); err != nil || !admitted {
-			return res, err
+		res, ok, cerr := r.admitZoneClaim(ctx, upstreamCl.GetClient(), strategy, eventClient, string(req.ClusterName), &upstream)
+		if cerr != nil || !ok {
+			return res, cerr
 		}
+		// A release or a dropped claim can demote this zone without touching it.
+		admitted = true
 	}
 	// Ensure a matching Domain exists in the upstream cluster for this zone's domain name.
 	// This must happen before we provision anything downstream, since the Domain

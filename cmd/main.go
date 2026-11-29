@@ -375,6 +375,7 @@ func main() {
 		// --- register controllers BEFORE starting provider/manager ---
 		if err := (&controller.DNSRecordSetReplicator{
 			DownstreamClient: downstreamCluster.GetClient(),
+			ZoneClaims:       serverConfig.Controllers.DNSZoneReplicator.ZoneClaims.Enabled,
 		}).SetupWithManager(mcmgr, downstreamCluster); err != nil {
 			setupLog.Error(err, "unable to create controller", "controller", "DNSRecordSetReplicator")
 			os.Exit(1)

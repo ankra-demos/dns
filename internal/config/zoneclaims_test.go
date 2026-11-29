@@ -21,11 +21,17 @@ func TestZoneClaimsDefaultToOff(t *testing.T) {
 
 func TestZoneClaimsRefuseACapTheSchemaCannotHold(t *testing.T) {
 	for _, n := range []int{0, -1, MaxZoneClaimEntries + 1} {
-		if err := (ZoneClaimsConfig{MaxEntries: n}).Validate(); err == nil {
+		if err := (ZoneClaimsConfig{Enabled: true, MaxEntries: n}).Validate(); err == nil {
 			t.Errorf("maxEntries %d was accepted", n)
 		}
 	}
-	if err := (ZoneClaimsConfig{MaxEntries: MaxZoneClaimEntries}).Validate(); err != nil {
+	if err := (ZoneClaimsConfig{Enabled: true, MaxEntries: MaxZoneClaimEntries}).Validate(); err != nil {
 		t.Errorf("maxEntries %d was refused: %v", MaxZoneClaimEntries, err)
+	}
+}
+
+func TestZoneClaimsIgnoreTheCapWhileOff(t *testing.T) {
+	if err := (ZoneClaimsConfig{MaxEntries: MaxZoneClaimEntries + 1}).Validate(); err != nil {
+		t.Errorf("a disabled config was refused: %v", err)
 	}
 }
