@@ -276,6 +276,13 @@ func TestCreateWaitStopsOnRejection(t *testing.T) {
 	if !strings.Contains(err.Error(), "DNSZone claimed by another resource") {
 		t.Errorf("error = %q, want the server's message", err.Error())
 	}
+	var ce *util.CLIError
+	if !asCLIError(err, &ce) {
+		t.Fatalf("error is not a CLIError: %v", err)
+	}
+	if !strings.Contains(ce.Fix(), "start serving once the other zone is gone") {
+		t.Errorf("fix = %q, want it to say the zone can still serve", ce.Fix())
+	}
 }
 
 func TestCreateWaitTimeout(t *testing.T) {

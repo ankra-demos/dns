@@ -185,6 +185,18 @@ var catalog = []ReasonInfo{
 			"delete or rename the loser.",
 		Skill: SkillRecordNotOwner,
 	},
+	{
+		Reason:         sharedutil.ReasonDNSZoneInUse,
+		ConditionTypes: []string{sharedutil.CondAccepted, sharedutil.CondProgrammed},
+		Actionability:  ActionabilityUser,
+		Explanation: "Another zone already holds this domain, so this one is not served. When zone " +
+			"claims are on, the message says whether the other zone holds the same name, a parent, " +
+			"or a child, and this zone is retried every minute and starts serving once that zone is " +
+			"deleted. When zone claims are off, it is not retried.",
+		Remediation: "If the zone holding the domain is yours, delete it or use a different domain. " +
+			"Otherwise, with zone claims on, this zone serves once the other zone is deleted; with " +
+			"them off, delete and recreate this zone after that.",
+	},
 
 	// ------------------------------------------------------------- conflict
 	// Actionability here is the default only. classifyConflict in diagnose.go
@@ -216,17 +228,6 @@ var catalog = []ReasonInfo{
 	},
 
 	// --------------------------------------------------------------- platform
-	{
-		Reason:         sharedutil.ReasonDNSZoneInUse,
-		ConditionTypes: []string{sharedutil.CondAccepted, sharedutil.CondProgrammed},
-		Actionability:  ActionabilityUser,
-		Explanation: "Another zone already holds this domain, so this one is not served. When zone " +
-			"claims are on, the message says whether the other zone holds the same name, a parent, " +
-			"or a child, and this zone is retried every minute and starts serving once that zone is " +
-			"deleted. When zone claims are off, it is not retried.",
-		Remediation: "If the zone holding the domain is yours, delete it or use a different domain. " +
-			"Otherwise this zone waits for the other zone to be deleted.",
-	},
 	{
 		Reason:         sharedutil.ReasonClaimSetFull,
 		ConditionTypes: []string{sharedutil.CondAccepted, sharedutil.CondProgrammed},

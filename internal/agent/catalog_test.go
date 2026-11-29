@@ -34,6 +34,19 @@ func TestCatalogCoversEveryKnownReason(t *testing.T) {
 	}
 }
 
+func TestDNSZoneInUseIsTheCustomersToActOn(t *testing.T) {
+	info, ok := ExplainReason(sharedutil.ReasonDNSZoneInUse)
+	if !ok {
+		t.Fatal("catalog has no entry for DNSZoneInUse")
+	}
+	if info.Actionability != ActionabilityUser {
+		t.Errorf("actionability = %s, want %s", info.Actionability, ActionabilityUser)
+	}
+	if info.Remediation == remediationEscalate {
+		t.Error("remediation tells the customer to escalate, but a refused zone serves once the other zone is deleted")
+	}
+}
+
 // TestTransientReasonsThatSayWaitDeclareAWindow pins that "wait" is always a
 // falsifiable claim: any entry telling the customer this clears on its own
 // declares how long that should take, so ActionabilityAt has something to

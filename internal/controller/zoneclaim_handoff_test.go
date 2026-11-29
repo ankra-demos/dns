@@ -234,7 +234,7 @@ func TestZoneClaimHandoffThroughTheControllers(t *testing.T) {
 
 	h.refused("p1", "deep")
 	var res ctrl.Result
-	for range 4 {
+	for range 3 {
 		res = h.reconcileRecordSet("p1", "www")
 	}
 	if res.RequeueAfter != zoneClaimRetryInterval {
@@ -263,4 +263,20 @@ func TestASameNameZoneRetriesWhileClaimsAreOn(t *testing.T) {
 
 	h.deleteZone("p1", "first")
 	h.admitted("p2", "second")
+}
+
+func TestASameNameZoneIsNotRetriedWhileClaimsAreOff(t *testing.T) {
+	h := newHandoff(t, "p1", "p2")
+	h.zones.ZoneClaims = nil
+	h.createZone("p1", "first", "example.com")
+	h.createZone("p2", "second", "example.com")
+
+	h.reconcileZone("p1", "first")
+	if res := h.reconcileZone("p2", "second"); !res.IsZero() {
+		t.Errorf("a same-name zone requeues with claims off: %+v", res)
+	}
+	cond := apimeta.FindStatusCondition(h.zone("p2", "second").Status.Conditions, CondAccepted)
+	if cond == nil || cond.Reason != ReasonDNSZoneInUse {
+		t.Errorf("Accepted = %+v, want DNSZoneInUse", cond)
+	}
 }
