@@ -416,8 +416,9 @@ builds the set from them:
   sets are turned on keep serving. An operator-seeded entry counts as its own
   project here, so a zone that already serves under a seeded name keeps
   serving, while every new claim under it stays blocked. A metric counts these
-  entries for review. An entry keeps `preexistingOverlap` for as long as it exists, including while
-  it's `Reserved`, so deleting one of the zones never stops the other.
+  entries for review. An entry keeps `preexistingOverlap` for as long as it
+  exists, including while it's `Reserved`, so deleting one of the zones never
+  stops the other.
 
 While the setting is on, the replicator keeps writing the exact-name ConfigMap
 for each admitted zone and deletes it with the zone. Turning the setting off
