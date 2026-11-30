@@ -420,17 +420,24 @@ func TestControlPlaneValidatesMemberPatterns(t *testing.T) {
 }
 
 func TestConfigLoaderResolvesMemberIDFromPod(t *testing.T) {
-	t.Setenv("POD_NAME", "private-dns-node-4")
-	path := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(path, []byte(`{"agent":{"memberIDFrom":{"env":"POD_NAME","prefix":"node-east-"}}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	loaded, err := LoadConfig(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if loaded.Agent.MemberID != "node-east-4" || loaded.Agent.ReplicaID != "node-east-4" {
-		t.Fatalf("member %q replica %q", loaded.Agent.MemberID, loaded.Agent.ReplicaID)
+	for pod, tc := range map[string]struct{ memberIDFrom, want string }{
+		"private-dns-node-4":           {`{"env":"POD_NAME","prefix":"node-east-"}`, "node-east-4"},
+		"private-dns-node-compute-1-a": {`{"env":"POD_NAME","trimPrefix":"private-dns-node-","prefix":"node-east-"}`, "node-east-compute-1-a"},
+	} {
+		t.Run(pod, func(t *testing.T) {
+			t.Setenv("POD_NAME", pod)
+			path := filepath.Join(t.TempDir(), "config.json")
+			if err := os.WriteFile(path, []byte(`{"agent":{"memberIDFrom":`+tc.memberIDFrom+`}}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			loaded, err := LoadConfig(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if loaded.Agent.MemberID != tc.want || loaded.Agent.ReplicaID != tc.want {
+				t.Fatalf("member %q replica %q, want %q", loaded.Agent.MemberID, loaded.Agent.ReplicaID, tc.want)
+			}
+		})
 	}
 }
 

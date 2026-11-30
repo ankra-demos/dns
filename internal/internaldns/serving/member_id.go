@@ -14,8 +14,9 @@ import (
 // StatefulSet shares one configuration. The ID is Prefix followed by the
 // ordinal that ends the name in Env.
 type MemberIDSource struct {
-	Env    string `json:"env"`
-	Prefix string `json:"prefix"`
+	Env        string `json:"env"`
+	Prefix     string `json:"prefix"`
+	TrimPrefix string `json:"trimPrefix,omitempty"`
 }
 
 // ResolveMemberID sets the member and replica IDs from MemberIDFrom, and names
