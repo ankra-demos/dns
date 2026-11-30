@@ -70,7 +70,7 @@ func (z *ZoneClaims) importZoneClaims(ctx context.Context, setName string) ([]dn
 		return nil, nil
 	}
 	if len(imported) > z.MaxEntries {
-		return nil, fmt.Errorf("%w: %d accounting records to import", errClaimSetFull, len(imported))
+		return nil, fmt.Errorf("%w: %d", errImportTooBig, len(imported))
 	}
 
 	var zones dnsv1alpha1.DNSZoneList
@@ -105,7 +105,8 @@ func (z *ZoneClaims) importZoneClaims(ctx context.Context, setName string) ([]dn
 	}
 	for i := range entries {
 		for j := i + 1; j < len(entries); j++ {
-			if !imported[i].serving || !imported[j].serving || sameClaimProject(entries[i], entries[j]) {
+			if !imported[i].serving || !imported[j].serving || sameClaimProject(entries[i], entries[j]) ||
+				(entries[i].OperatorSeeded && entries[j].OperatorSeeded) {
 				continue
 			}
 			if domainCovers(entries[i].Name, entries[j].Name) || domainCovers(entries[j].Name, entries[i].Name) {

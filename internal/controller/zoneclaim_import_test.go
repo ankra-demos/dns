@@ -5,6 +5,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -241,8 +242,72 @@ func TestAZoneInASetTooBigToImportKeepsServing(t *testing.T) {
 			t.Errorf("%s/%s lost its shadow when its set was too big to import", z[0], z[1])
 		}
 		cond := apimeta.FindStatusCondition(h.zone(z[0], z[1]).Status.Conditions, CondAccepted)
-		if cond == nil || cond.Reason != ReasonClaimSetFull {
-			t.Errorf("%s/%s Accepted = %+v, want ClaimSetFull", z[0], z[1], cond)
+		if cond == nil || cond.Reason != ReasonClaimSetFull || !strings.Contains(cond.Message, "zoneClaims.maxEntries") {
+			t.Errorf("%s/%s Accepted = %+v, want ClaimSetFull naming zoneClaims.maxEntries", z[0], z[1], cond)
 		}
 	}
+}
+
+func TestImportDoesNotMarkNestedSeededEntries(t *testing.T) {
+	z, cl := newClaimTestClaims(t, nil,
+		accountingRecord("example.com", "reserved", 2*time.Hour),
+		accountingRecord("shop.example.com", "reserved", time.Hour),
+	)
+	admitClaim(t, z, claimTestZone("p1", "blog", "blog.example.com"))
+
+	for _, e := range claimSetEntries(t, cl, "example.com") {
+		if e.PreexistingOverlap {
+			t.Errorf("%s = %+v, want no preexistingOverlap between seeded entries", e.Name, e)
+		}
+	}
+}
+
+func TestAZoneThatNeverServedIsRefusedWhenClaimsTurnOn(t *testing.T) {
+	h := newHandoff(t, "p1", "p2")
+	claims := h.zones.ZoneClaims
+	h.zones.ZoneClaims = nil
+	h.setVerified(false, "p2")
+	h.createZone("p1", "apex", "example.com")
+	h.createZone("p2", "sub", "sub.example.com")
+	h.reconcileZone("p1", "apex")
+	h.reconcileZone("p2", "sub")
+	if !h.shadowExists("p1", "apex") || h.shadowExists("p2", "sub") {
+		t.Fatal("want only p1/apex serving before claim sets are turned on")
+	}
+	if err := h.downstream.Get(context.Background(), client.ObjectKey{Namespace: handoffAccountingNS, Name: "sub.example.com"}, &corev1.ConfigMap{}); err != nil {
+		t.Fatalf("p2/sub has no accounting record: %v", err)
+	}
+
+	h.setVerified(true, "p2")
+	h.zones.ZoneClaims = claims
+	h.refused("p2", "sub")
+	h.admitted("p1", "apex")
+}
+
+func TestAZoneServingUnderASeededNameKeepsServingWhenClaimsTurnOn(t *testing.T) {
+	h := newHandoff(t, "p1", "p2")
+	claims := h.zones.ZoneClaims
+	h.zones.ZoneClaims = nil
+	h.setVerified(false, "p2")
+	h.createZone("p1", "a", "a.example.com")
+	h.createZone("p2", "c", "c.example.com")
+	h.reconcileZone("p1", "a")
+	h.reconcileZone("p2", "c")
+	seeded := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Namespace: handoffAccountingNS, Name: "example.com"},
+		Data:       map[string]string{"owner": "reserved"},
+	}
+	if err := h.downstream.Create(context.Background(), seeded); err != nil {
+		t.Fatal(err)
+	}
+	if !h.shadowExists("p1", "a") {
+		t.Fatal("p1/a isn't serving before claim sets are turned on")
+	}
+
+	h.setVerified(true, "p2")
+	h.zones.ZoneClaims = claims
+	h.refused("p2", "c")
+	h.admitted("p1", "a")
+	h.createZone("p2", "b", "b.example.com")
+	h.refused("p2", "b")
 }

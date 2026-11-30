@@ -131,7 +131,7 @@ Entry fields:
 | `state` | `Active`, `Reserved`, or `Contested`. Derived by [evaluation](#evaluating-a-claim-set). |
 | `reason`, `blockedBy` | Why a `Contested` entry is blocked, and, when another project's entry blocks it, that entry's name. |
 | `reservedUntil` | When a `Reserved` entry expires. |
-| `preexistingOverlap` | Set on entries imported from ConfigMaps that already overlapped another project's entry. Kept for as long as the entry exists, including while it's `Reserved`. See [Turning on claim sets](#turning-on-claim-sets). |
+| `preexistingOverlap` | Set on imported entries that already served and overlapped another project's serving entry at import. Kept for as long as the entry exists, including while it's `Reserved`. See [Turning on claim sets](#turning-on-claim-sets). |
 | `operatorSeeded` | An entry no zone can bind, used to keep a name out of reach. Always `Reserved`. |
 | `release` | A request from support to release the entry. Consumed by [normalization](#evaluating-a-claim-set). |
 | `lastRelease` | Who released the entry, why, and when. Kept for audit. |
@@ -140,7 +140,9 @@ Entry fields:
 
 A set holds at most `zoneClaims.maxEntries` entries. A zone that would exceed
 the cap isn't recorded; it reports `Accepted=False` with reason `ClaimSetFull`
-and retries on a timer.
+and retries on a timer. A registered domain with more accounting records than
+the cap can't be imported, and its zones report `ClaimSetFull` the same way.
+See [Turning on claim sets](#turning-on-claim-sets).
 
 ### Why one object per registered domain
 
@@ -338,7 +340,7 @@ Other `Accepted=False` reasons from admission:
 | Reason | Meaning |
 |--------|---------|
 | `InvalidDomain` | The zone's name is a public suffix and has no registered domain. |
-| `ClaimSetFull` | The registered domain's claim set is at `zoneClaims.maxEntries`. |
+| `ClaimSetFull` | The registered domain's claim set is at `zoneClaims.maxEntries`, or the domain has more accounting records than `zoneClaims.maxEntries` and can't be imported. Raise `maxEntries`, up to 1024. |
 | `PendingPreviousZoneRemoval` | The zone's entry is `Active`, and an overlapping zone of another project that lost its claim still has a shadow zone. |
 | `PendingDomainVerification` | The gate is on and no covering `Domain` is `Verified`. |
 
@@ -430,8 +432,8 @@ builds the set from them:
   that zone, after the same cluster-name normalization `sameZoneOwner` applies.
   The cluster name stands in for the project until projects are looked up from
   the cluster.
-- An `owner` that doesn't parse is an operator-seeded claim and becomes an
-  `operatorSeeded` entry.
+- An `owner` that doesn't parse as `<cluster>/<namespace>/<zone>` is an
+  operator's reservation and imports as an `operatorSeeded` entry.
 - An entry is **serving** if the authoritative cluster has a public zone for
   its name. Under exact-name accounting only the ConfigMap's owner can create a
   shadow for that name, so such a zone is either the owner's shadow or a zone

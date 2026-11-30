@@ -32,6 +32,7 @@ const (
 var (
 	errInvalidDomain = errors.New("zone name has no registered domain")
 	errClaimSetFull  = errors.New("claim set is full")
+	errImportTooBig  = fmt.Errorf("%w: too many accounting records to import", errClaimSetFull)
 	errStillServed   = errors.New("an overlapping zone of another project is still served")
 )
 
@@ -44,7 +45,8 @@ type ZoneClaims struct {
 	MaxEntries int
 
 	// Accounting lists the accounting ConfigMaps and the authoritative
-	// cluster's zones when a claim set is first built.
+	// cluster's zones when a claim set is first built. It must be uncached:
+	// which entries count as serving is decided once and never revisited.
 	Accounting client.Reader
 
 	// ZoneGone reports whether the zone bound to an entry no longer exists.
@@ -308,6 +310,9 @@ func (r *DNSZoneReplicator) admitZoneClaim(ctx context.Context, c client.Client,
 	case errors.Is(err, errInvalidDomain):
 		msg := fmt.Sprintf("%s is a public suffix, so no zone can claim it.", upstream.Spec.DomainName)
 		return ctrl.Result{}, false, r.refuseZone(ctx, c, events, upstream, ReasonInvalidDomain, msg)
+	case errors.Is(err, errImportTooBig):
+		msg := fmt.Sprintf("The registered domain of %s has more existing zones than its claim set can hold, so claims for it can't be turned on. Zones in it that already serve keep serving. An operator must raise zoneClaims.maxEntries, up to 1024.", upstream.Spec.DomainName)
+		return ctrl.Result{RequeueAfter: zoneClaimRetryInterval}, false, r.refuseZone(ctx, c, events, upstream, ReasonClaimSetFull, msg)
 	case errors.Is(err, errClaimSetFull):
 		msg := fmt.Sprintf("The claim set for %s holds its maximum number of zones.", upstream.Spec.DomainName)
 		return ctrl.Result{RequeueAfter: zoneClaimRetryInterval}, false, r.refuseZone(ctx, c, events, upstream, ReasonClaimSetFull, msg)

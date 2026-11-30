@@ -100,8 +100,8 @@ type ZoneClaimEntry struct {
 	BlockedBy string `json:"blockedBy,omitempty"`
 
 	// PreexistingOverlap marks an entry imported from the per-name accounting
-	// records that already overlapped another project's entry. Two such
-	// entries never block each other.
+	// records that already served and overlapped another project's serving
+	// entry at import. Two such entries never block each other.
 	// +optional
 	PreexistingOverlap bool `json:"preexistingOverlap,omitempty"`
 

@@ -390,7 +390,7 @@ func main() {
 				Writer:     downstreamCluster.GetClient(),
 				Namespace:  serverConfig.DownstreamResourceManagement.DNSZoneAccountingNamespace,
 				MaxEntries: claims.MaxEntries,
-				Accounting: downstreamCluster.GetClient(),
+				Accounting: downstreamCluster.GetAPIReader(),
 			}
 		}
 		if err := zoneReplicator.SetupWithManager(mcmgr, downstreamCluster); err != nil {

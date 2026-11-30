@@ -128,6 +128,25 @@ func (h *handoff) createZone(project, name, domain string) {
 	}
 }
 
+func (h *handoff) setVerified(verified bool, projects ...string) {
+	h.t.Helper()
+	ctx := context.Background()
+	cond := metav1.Condition{Type: networkingv1alpha.DomainConditionVerified, Status: metav1.ConditionFalse, Reason: "Test"}
+	if verified {
+		cond.Status = metav1.ConditionTrue
+	}
+	for _, p := range projects {
+		var d networkingv1alpha.Domain
+		if err := h.client(p).Get(ctx, client.ObjectKey{Namespace: "default", Name: "example.com"}, &d); err != nil {
+			h.t.Fatal(err)
+		}
+		apimeta.SetStatusCondition(&d.Status.Conditions, cond)
+		if err := h.client(p).Status().Update(ctx, &d); err != nil {
+			h.t.Fatal(err)
+		}
+	}
+}
+
 func (h *handoff) reconcileZone(project, name string) ctrl.Result {
 	h.t.Helper()
 	res, err := h.zones.Reconcile(context.Background(), mcreconcile.Request{
