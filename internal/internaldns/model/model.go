@@ -155,6 +155,7 @@ type Member struct {
 type MemberPattern struct {
 	Role     string `json:"role"`
 	IDPrefix string `json:"idPrefix"`
+	Slots    bool   `json:"slots,omitempty"`
 }
 
 func (p MemberPattern) Validate() error {
