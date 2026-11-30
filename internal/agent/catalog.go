@@ -154,6 +154,15 @@ var catalog = []ReasonInfo{
 		ExpectedDuration: windowBackendProgramming,
 	},
 	{
+		Reason:         sharedutil.ReasonPendingPreviousZoneRemoval,
+		ConditionTypes: []string{sharedutil.CondAccepted, sharedutil.CondProgrammed},
+		Actionability:  ActionabilityTransient,
+		Explanation: "This zone now holds its domain, and is waiting for another project's zone that " +
+			"overlaps it to stop serving. It starts serving on its own within a few minutes.",
+		Remediation:      remediationWait,
+		ExpectedDuration: windowBackendProgramming,
+	},
+	{
 		Reason:         sharedutil.ReasonPendingDomainVerification,
 		ConditionTypes: []string{sharedutil.CondAccepted, sharedutil.CondProgrammed},
 		Actionability:  ActionabilityUser,

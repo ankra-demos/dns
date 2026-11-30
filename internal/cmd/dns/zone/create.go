@@ -269,7 +269,7 @@ func waitForNameservers(ctx context.Context, c client.Client, name, domain strin
 			// An admission-rejected zone will never get nameservers; waiting
 			// out the timeout would hide the reason it failed.
 			if accepted := apimeta.FindStatusCondition(z.Status.Conditions, util.CondAccepted); accepted != nil &&
-				accepted.Status == metav1.ConditionFalse {
+				accepted.Status == metav1.ConditionFalse && accepted.Reason != util.ReasonPendingPreviousZoneRemoval {
 				rejected = util.NewCLIError(util.ExitInvalid,
 					fmt.Sprintf("the zone was rejected: %s", accepted.Message))
 				rejectedReason = accepted.Reason

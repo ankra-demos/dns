@@ -18,6 +18,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/cluster"
 	"sigs.k8s.io/multicluster-runtime/pkg/multicluster"
 	mcreconcile "sigs.k8s.io/multicluster-runtime/pkg/reconcile"
@@ -90,7 +91,12 @@ func newHandoff(t *testing.T, projects ...string) *handoff {
 			Build()
 		h.mgr.clusters[p] = projectCluster{client: cl, scheme: scheme}
 	}
-	h.downstream = fake.NewClientBuilder().WithScheme(scheme).Build()
+	h.downstream = fake.NewClientBuilder().WithScheme(scheme).WithInterceptorFuncs(interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			obj.SetCreationTimestamp(metav1.Now())
+			return c.Create(ctx, obj, opts...)
+		},
+	}).Build()
 	h.zones = &DNSZoneReplicator{
 		mgr:                 h.mgr,
 		DownstreamClient:    h.downstream,
@@ -103,6 +109,7 @@ func newHandoff(t *testing.T, projects ...string) *handoff {
 		},
 	}
 	h.zones.ZoneClaims.ZoneGone = h.zones.zoneGone
+	h.zones.ZoneClaims.ZoneServed = h.zones.zoneServed
 	h.records = &DNSRecordSetReplicator{mgr: h.mgr, DownstreamClient: h.downstream, ZoneClaims: true}
 	return h
 }
@@ -278,5 +285,181 @@ func TestASameNameZoneIsNotRetriedWhileClaimsAreOff(t *testing.T) {
 	cond := apimeta.FindStatusCondition(h.zone("p2", "second").Status.Conditions, CondAccepted)
 	if cond == nil || cond.Reason != ReasonDNSZoneInUse {
 		t.Errorf("Accepted = %+v, want DNSZoneInUse", cond)
+	}
+}
+
+func TestAWinnerWaitsForTheDemotedZoneToStopServing(t *testing.T) {
+	h := newHandoff(t, "p1", "p2")
+	h.createZone("p1", "apex", "example.com")
+	h.createZone("p2", "sub", "sub.example.com")
+	h.createZone("p1", "deep", "a.sub.example.com")
+	h.admitted("p1", "apex")
+	h.refused("p2", "sub")
+	h.admitted("p1", "deep")
+
+	h.deleteZone("p1", "apex")
+
+	if res := h.reconcileZone("p2", "sub"); res.RequeueAfter != zoneWithdrawalRetryInterval {
+		t.Errorf("p2/sub requeues after %s, want %s", res.RequeueAfter, zoneWithdrawalRetryInterval)
+	}
+	if h.shadowExists("p2", "sub") {
+		t.Error("p2/sub serves while p1's a.sub.example.com still serves")
+	}
+	cond := apimeta.FindStatusCondition(h.zone("p2", "sub").Status.Conditions, CondAccepted)
+	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != ReasonPendingPreviousZoneRemoval {
+		t.Errorf("p2/sub Accepted = %+v, want False/PendingPreviousZoneRemoval", cond)
+	}
+	if !h.shadowExists("p1", "deep") {
+		t.Fatal("p1/deep stopped serving before its own reconcile")
+	}
+
+	h.refused("p1", "deep")
+	h.admitted("p2", "sub")
+}
+
+func TestZoneServedUnlessTheShadowIsDefinitelyGone(t *testing.T) {
+	h := newHandoff(t, "p1")
+	h.createZone("p1", "apex", "example.com")
+	h.admitted("p1", "apex")
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		zone dnsv1alpha1.ZoneClaimZone
+		want bool
+	}{
+		{"shadow exists", dnsv1alpha1.ZoneClaimZone{Cluster: "p1", Namespace: "default", Name: "apex"}, true},
+		{"no shadow", dnsv1alpha1.ZoneClaimZone{Cluster: "p1", Namespace: "default", Name: "other"}, false},
+		{"namespace gone", dnsv1alpha1.ZoneClaimZone{Cluster: "p1", Namespace: "gone", Name: "apex"}, false},
+		{"cluster unreachable", dnsv1alpha1.ZoneClaimZone{Cluster: "p9", Namespace: "default", Name: "apex"}, true},
+	} {
+		got, err := h.zones.zoneServed(ctx, tc.zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != tc.want {
+			t.Errorf("%s: served = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestARefusedZoneDoesNotLockTheOwnerOutOfItsSubdomain(t *testing.T) {
+	h := newHandoff(t, "p1", "p2")
+	h.createZone("p1", "apex", "example.com")
+	h.createZone("p2", "sub", "sub.example.com")
+	h.createZone("p1", "mine", "sub.example.com")
+
+	h.admitted("p1", "apex")
+	h.refused("p2", "sub")
+	h.admitted("p1", "mine")
+}
+
+func TestADemotedZoneReleasesItsExactName(t *testing.T) {
+	h := newHandoff(t, "p1", "p2")
+	h.createZone("p1", "apex", "example.com")
+	h.createZone("p2", "sub", "sub.example.com")
+	h.createZone("p1", "mine", "sub.example.com")
+	h.admitted("p1", "apex")
+	h.refused("p2", "sub")
+	h.admitted("p1", "mine")
+
+	h.deleteZone("p1", "apex")
+
+	h.refused("p1", "mine")
+	h.admitted("p2", "sub")
+
+	h.deleteZone("p2", "sub")
+	err := h.downstream.Get(context.Background(), client.ObjectKey{Namespace: handoffAccountingNS, Name: "sub.example.com"}, &corev1.ConfigMap{})
+	if !apierrors.IsNotFound(err) {
+		t.Errorf("sub.example.com is still recorded after its last zone was deleted: %v", err)
+	}
+	h.admitted("p1", "mine")
+}
+
+func TestAZoneDemotedWhileCreatingItsShadowWithdraws(t *testing.T) {
+	h := newHandoff(t, "p1", "p2")
+	h.createZone("p1", "apex", "example.com")
+	h.createZone("p2", "sub", "sub.example.com")
+	h.createZone("p1", "deep", "a.sub.example.com")
+	h.admitted("p1", "apex")
+	h.refused("p2", "sub")
+
+	raced := false
+	racing := interceptor.NewClient(h.downstream.(client.WithWatch), interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if _, ok := obj.(*dnsv1alpha1.DNSZone); ok && obj.GetName() == "deep" && !raced {
+				raced = true
+				h.deleteZone("p1", "apex")
+				h.reconcileZone("p2", "sub")
+			}
+			return c.Create(ctx, obj, opts...)
+		},
+	})
+	h.zones.DownstreamClient = racing
+	h.zones.ZoneClaims.Reader = racing
+	h.zones.ZoneClaims.Writer = racing
+
+	h.reconcileZone("p1", "deep")
+	if !raced {
+		t.Fatal("p1/deep never created its shadow")
+	}
+	if h.shadowExists("p1", "deep") && h.shadowExists("p2", "sub") {
+		t.Error("p1 and p2 both serve overlapping names")
+	}
+}
+
+func TestAnOrphanedShadowKeepsItsClaim(t *testing.T) {
+	h := newHandoff(t, "p1", "p2")
+	h.createZone("p1", "deep", "a.sub.example.com")
+	h.createZone("p2", "sub", "sub.example.com")
+	h.admitted("p1", "deep")
+	h.refused("p2", "sub")
+
+	ctx := context.Background()
+	deep := h.zone("p1", "deep")
+	deep.Finalizers = nil
+	if err := h.client("p1").Update(ctx, deep); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.client("p1").Delete(ctx, deep); err != nil {
+		t.Fatal(err)
+	}
+	if !h.shadowExists("p1", "deep") {
+		t.Fatal("p1/deep's shadow is gone, want it orphaned")
+	}
+
+	h.refused("p2", "sub")
+}
+
+func TestAZoneRefusedForAFullClaimSetTakesNoName(t *testing.T) {
+	h := newHandoff(t, "p1", "p2")
+	h.zones.ZoneClaims.MaxEntries = 1
+	h.createZone("p1", "apex", "example.com")
+	h.createZone("p2", "sub", "sub.example.com")
+	h.createZone("p1", "mine", "sub.example.com")
+	h.admitted("p1", "apex")
+	h.reconcileZone("p2", "sub")
+
+	h.zones.ZoneClaims.MaxEntries = 256
+	h.admitted("p1", "mine")
+}
+
+func TestZoneServedReadsTheShadowUncached(t *testing.T) {
+	h := newHandoff(t, "p1")
+	h.createZone("p1", "apex", "example.com")
+	h.admitted("p1", "apex")
+	h.zones.DownstreamClient = interceptor.NewClient(h.downstream.(client.WithWatch), interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, ok := obj.(*dnsv1alpha1.DNSZone); ok {
+				return apierrors.NewNotFound(dnsv1alpha1.GroupVersion.WithResource("dnszones").GroupResource(), key.Name)
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+	})
+	served, err := h.zones.zoneServed(context.Background(), dnsv1alpha1.ZoneClaimZone{Cluster: "p1", Namespace: "default", Name: "apex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !served {
+		t.Error("a shadow missing from the cache is read as gone")
 	}
 }

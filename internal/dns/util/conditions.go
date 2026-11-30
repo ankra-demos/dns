@@ -36,18 +36,19 @@ const (
 // neither the CLI plugin nor the dns-mcp server pulls in the controller's
 // dependency tree just to spell a reason string.
 const (
-	ReasonAccepted                  = "Accepted"
-	ReasonPending                   = "Pending"
-	ReasonInvalidDNSRecordSet       = "InvalidDNSRecordSet"
-	ReasonProgrammed                = "Programmed"
-	ReasonDiscovered                = "Discovered"
-	ReasonDNSZoneInUse              = "DNSZoneInUse"
-	ReasonNotOwner                  = "NotOwner"
-	ReasonPDNSError                 = "PDNSError"
-	ReasonConflict                  = "Conflict"
-	ReasonPendingDomainVerification = "PendingDomainVerification"
-	ReasonInvalidDomain             = "InvalidDomain"
-	ReasonClaimSetFull              = "ClaimSetFull"
+	ReasonAccepted                   = "Accepted"
+	ReasonPending                    = "Pending"
+	ReasonInvalidDNSRecordSet        = "InvalidDNSRecordSet"
+	ReasonProgrammed                 = "Programmed"
+	ReasonDiscovered                 = "Discovered"
+	ReasonDNSZoneInUse               = "DNSZoneInUse"
+	ReasonNotOwner                   = "NotOwner"
+	ReasonPDNSError                  = "PDNSError"
+	ReasonConflict                   = "Conflict"
+	ReasonPendingDomainVerification  = "PendingDomainVerification"
+	ReasonInvalidDomain              = "InvalidDomain"
+	ReasonClaimSetFull               = "ClaimSetFull"
+	ReasonPendingPreviousZoneRemoval = "PendingPreviousZoneRemoval"
 )
 
 const (

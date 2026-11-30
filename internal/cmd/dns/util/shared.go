@@ -17,16 +17,17 @@ const (
 	CondProgrammed = sharedutil.CondProgrammed
 	CondDiscovered = sharedutil.CondDiscovered
 
-	ReasonAccepted                  = sharedutil.ReasonAccepted
-	ReasonPending                   = sharedutil.ReasonPending
-	ReasonInvalidDNSRecordSet       = sharedutil.ReasonInvalidDNSRecordSet
-	ReasonProgrammed                = sharedutil.ReasonProgrammed
-	ReasonDiscovered                = sharedutil.ReasonDiscovered
-	ReasonDNSZoneInUse              = sharedutil.ReasonDNSZoneInUse
-	ReasonNotOwner                  = sharedutil.ReasonNotOwner
-	ReasonPDNSError                 = sharedutil.ReasonPDNSError
-	ReasonConflict                  = sharedutil.ReasonConflict
-	ReasonPendingDomainVerification = sharedutil.ReasonPendingDomainVerification
+	ReasonAccepted                   = sharedutil.ReasonAccepted
+	ReasonPending                    = sharedutil.ReasonPending
+	ReasonInvalidDNSRecordSet        = sharedutil.ReasonInvalidDNSRecordSet
+	ReasonProgrammed                 = sharedutil.ReasonProgrammed
+	ReasonDiscovered                 = sharedutil.ReasonDiscovered
+	ReasonDNSZoneInUse               = sharedutil.ReasonDNSZoneInUse
+	ReasonNotOwner                   = sharedutil.ReasonNotOwner
+	ReasonPDNSError                  = sharedutil.ReasonPDNSError
+	ReasonConflict                   = sharedutil.ReasonConflict
+	ReasonPendingDomainVerification  = sharedutil.ReasonPendingDomainVerification
+	ReasonPendingPreviousZoneRemoval = sharedutil.ReasonPendingPreviousZoneRemoval
 
 	StatusOK         = sharedutil.StatusOK
 	StatusPending    = sharedutil.StatusPending

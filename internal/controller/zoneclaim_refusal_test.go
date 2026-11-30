@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -37,6 +38,9 @@ func newRefusalFixture(t *testing.T, claims *ZoneClaims, name, domain string) re
 	if err := dnsv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
 	zone := &dnsv1alpha1.DNSZone{}
 	zone.Namespace = "default"
 	zone.Name = name
@@ -50,7 +54,7 @@ func newRefusalFixture(t *testing.T, claims *ZoneClaims, name, domain string) re
 	upstream := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&dnsv1alpha1.DNSZone{}).WithObjects(zone.DeepCopy()).Build()
 	downstream := fake.NewClientBuilder().WithScheme(scheme).WithObjects(shadow).Build()
 	return refusalFixture{
-		r:          &DNSZoneReplicator{DownstreamClient: downstream, ZoneClaims: claims},
+		r:          &DNSZoneReplicator{DownstreamClient: downstream, AccountingNamespace: "accounting", ZoneClaims: claims},
 		upstream:   upstream,
 		downstream: downstream,
 		strategy:   fakeStrategy{namespace: refusalShadowNS, name: name, client: downstream},

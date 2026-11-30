@@ -26,6 +26,7 @@ func TestCatalogCoversEveryKnownReason(t *testing.T) {
 		sharedutil.ReasonPendingDomainVerification,
 		sharedutil.ReasonInvalidDomain,
 		sharedutil.ReasonClaimSetFull,
+		sharedutil.ReasonPendingPreviousZoneRemoval,
 	}
 	for _, reason := range want {
 		if _, ok := ExplainReason(reason); !ok {

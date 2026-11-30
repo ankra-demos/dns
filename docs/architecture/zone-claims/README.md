@@ -213,7 +213,9 @@ Consequences:
 </p>
 
 With `zoneClaims.enabled` on, the replicator's `DNSZone` reconcile admits a zone
-in `admitZoneClaim`:
+in `admitZoneClaim`, before it writes the zone's exact-name accounting
+ConfigMap, so a refused zone never takes the ConfigMap from the project that
+holds the name:
 
 1. Compute the registered domain. If there's none, refuse with `InvalidDomain`.
 2. Get the claim set with the uncached reader. If it doesn't exist, build it
@@ -226,22 +228,40 @@ in `admitZoneClaim`:
 4. Copy the zone's `spec.grants` to its entry, skipping a self-grant on an
    entry with `handedOverTo`.
 5. Run `normalize` and `evaluate`, and update the set with the resourceVersion
-   you read. On a conflict, go back to step 2.
+   you read. On a conflict, go back to step 2. If the entry that blocks this
+   zone is bound to a zone that no longer exists and whose shadow zone is gone
+   too, drop that entry and evaluate again. An entry whose zone is gone but
+   whose shadow remains, such as a zone deleted with its finalizer removed, is
+   kept, so no other project serves an overlapping name beside the orphaned
+   shadow.
 6. Act on the entry's state:
-   - `Active`: continue to `ensureDomain`, `ensureDomainRef`, and the
-     verification gate if it's enabled. Before `ensureDownstreamZone`, check
-     that no other shadow zone for the same `spec.domainName` exists in the
-     authoritative cluster. If one does, report `Accepted=False` with reason
-     `PendingPreviousZoneRemoval` and wait for its deletion event.
-   - `Contested`: delete the shadow zone if one exists, set `Accepted=False`
-     and `Programmed=False`, and stop.
+   - `Active`: check every other entry in the set that isn't `Active`, belongs
+     to another project, is bound to a zone, and has the same name, a parent,
+     or a child. If any of those zones still has a shadow zone, read with the
+     uncached reader, report `Accepted=False` with reason
+     `PendingPreviousZoneRemoval` and retry every 10 seconds. Otherwise,
+     continue to `ensureDomain`, `ensureDomainRef`, the verification gate if
+     it's enabled, and `ensureDownstreamZone`.
+   - `Contested`: set `Accepted=False` and `Programmed=False`, and delete the
+     shadow zone if one exists. Once the uncached reader confirms the shadow
+     is gone, delete the zone's own exact-name accounting ConfigMap, if the
+     zone owns it, so the zone now `Active` for the name can take it. Stop.
+
+After `ensureDownstreamZone` creates or updates the shadow, the reconcile runs
+admission again. If the entry is no longer `Active`, or an overlapping zone
+of another project now has a shadow, it deletes the shadow it just wrote and
+reports the refusal or the wait. A zone that loses its claim withdraws its
+shadow on its own next reconcile. Admission and the shadow write aren't
+atomic, so this narrows the window in which two projects serve overlapping
+names to the time between the shadow write and the second check.
 
 The backend identifies a zone only by name: `EnsureZone` does nothing if the
 name exists, and deleting a shadow deletes the backend zone by name. The
 shadow check in step 6 keeps a name from changing hands while the old shadow
 still exists. Without it, after a handover or a release, the new zone's shadow
 could adopt the old backend zone, or lose it when the old shadow is deleted.
-The check uses a field index on shadow zones by `spec.domainName`.
+The check reads each overlapping zone's shadow by name; it doesn't use an
+index.
 
 On zone deletion:
 
@@ -319,7 +339,7 @@ Other `Accepted=False` reasons from admission:
 |--------|---------|
 | `InvalidDomain` | The zone's name is a public suffix and has no registered domain. |
 | `ClaimSetFull` | The registered domain's claim set is at `zoneClaims.maxEntries`. |
-| `PendingPreviousZoneRemoval` | The zone's entry is `Active`, and the previous zone's shadow for the name is still being removed. |
+| `PendingPreviousZoneRemoval` | The zone's entry is `Active`, and an overlapping zone of another project that lost its claim still has a shadow zone. |
 | `PendingDomainVerification` | The gate is on and no covering `Domain` is `Verified`. |
 
 ## Grants
@@ -424,7 +444,8 @@ builds the set from them:
   stops the other.
 
 While the setting is on, the replicator keeps writing the exact-name ConfigMap
-for each admitted zone and deletes it with the zone. Turning the setting off
+for each admitted zone, and deletes it with the zone or once the zone loses
+its claim and its shadow is gone. Turning the setting off
 returns to exact-name admission, with a ConfigMap for every zone admitted in the
 meantime. A zone that claim sets refused because it's under or over another
 project's zone is admitted by exact name again, and with the verification gate
