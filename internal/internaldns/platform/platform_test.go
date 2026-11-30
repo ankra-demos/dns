@@ -978,6 +978,64 @@ func TestPatternMemberAckAtStaleRevisionStillRequiresIt(t *testing.T) {
 	}
 }
 
+func TestSlotMemberAckCountsTowardFullReplication(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	const namespace, region, shard, slot = "platform", "east", "shared", "node-us-east-1-host-1-a"
+	snapshot := model.ServingSnapshot{Region: region, Shard: shard, ConfigurationEpoch: 1, ConfigurationRevision: 7, GeneratedAt: now,
+		Bindings: []model.Binding{{BindingUID: "binding-uid", BindingGeneration: 1, ConfigurationRevision: 2, Version: model.AccessVersion{Epoch: 1, Sequence: 2}}}}
+	envelope, err := model.NewEnvelope(model.KindServingSnapshot, "serving-1-7", region, shard, "owner-uid", 1, 7, now, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := &dnsv1alpha1.DNSTransportOutbox{ObjectMeta: metav1.ObjectMeta{Name: envelope.EventID, Namespace: namespace}, Spec: dnsv1alpha1.DNSTransportOutboxSpec{WriterEpoch: 1, Revision: 7, Payload: payload, PayloadHash: model.Hash(payload)}}
+	state, err := json.Marshal(shardState{Epoch: 1, ActiveOutbox: out.Name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "dns-shard-owner-" + model.OpaqueToken(region+"/"+shard), Namespace: namespace}, Data: map[string]string{"state": string(state)}}
+	binding := &dnsv1alpha1.DNSResolverBinding{ObjectMeta: metav1.ObjectMeta{Name: "binding", Namespace: namespace, UID: "binding-uid", Labels: map[string]string{"internal-dns.miloapis.com/region": model.SafeToken(region), "internal-dns.miloapis.com/shard": model.SafeToken(shard)}},
+		Spec: dnsv1alpha1.DNSResolverBindingSpec{Configuration: dnsv1alpha1.DNSResolverBindingConfiguration{Generation: 1, Revision: 2}, Version: dnsv1alpha1.DNSResolverAccessVersion{Epoch: 1, Sequence: 2}}}
+	c := testClient(t, owner, out, binding)
+	sink := AckSink{Client: c, Namespace: namespace, Region: region, Shard: shard,
+		Members:        []model.Member{{MemberID: "regional-a", ReplicaID: "regional-a", Role: "regional"}, {MemberID: "node-us-east-1-0", ReplicaID: "node-us-east-1-0", Role: "node"}},
+		MemberPatterns: []model.MemberPattern{{Role: "node", IDPrefix: "node-us-east-1-", Slots: true}}}
+	apply := func(member string, revision uint64, observed time.Time) {
+		t.Helper()
+		ack := model.MemberAck{MemberID: member, ReplicaID: member, ResourceUID: "binding-uid", Kind: model.KindServingSnapshot, Epoch: 1, Revision: revision, Phase: model.AckVerified, ObservedAt: observed, ValidUntil: now.Add(time.Minute)}
+		env, err := model.NewEnvelope(model.KindMemberAck, member+"-ack", region, shard, "binding-uid", 1, revision, observed, ack)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sink.Apply(ctx, model.AckSubject(region, shard, member), env); err != nil {
+			t.Fatalf("acknowledgement from %s: %v", member, err)
+		}
+	}
+	fullyReplicated := func() bool {
+		t.Helper()
+		var got dnsv1alpha1.DNSResolverBinding
+		if err := c.Get(ctx, client.ObjectKeyFromObject(binding), &got); err != nil {
+			t.Fatal(err)
+		}
+		return apimeta.IsStatusConditionTrue(got.Status.Conditions, "FullyReplicated")
+	}
+
+	apply(slot, 6, now)
+	apply("regional-a", 7, now)
+	apply("node-us-east-1-0", 7, now)
+	if fullyReplicated() {
+		t.Fatal("full replication was reported while a slot member lagged")
+	}
+	apply(slot, 7, now.Add(time.Second))
+	if !fullyReplicated() {
+		t.Fatal("a slot member's acknowledgement did not complete full replication")
+	}
+}
+
 type listCounter struct {
 	client.Client
 	mu    sync.Mutex
