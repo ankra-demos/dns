@@ -151,10 +151,12 @@ type Member struct {
 
 // MemberPattern admits every member whose ID extends IDPrefix, so a member
 // set can grow without listing each member. A pattern member's replica ID is
-// its member ID.
+// its member ID. Slots admits the members of a DaemonSet by their member
+// slots in place of a StatefulSet's ordinals.
 type MemberPattern struct {
 	Role     string `json:"role"`
 	IDPrefix string `json:"idPrefix"`
+	Slots    bool   `json:"slots,omitempty"`
 }
 
 func (p MemberPattern) Validate() error {
@@ -167,9 +169,18 @@ func (p MemberPattern) Validate() error {
 	return nil
 }
 
-// Matches reports whether memberID is IDPrefix followed by an ordinal.
+// Matches reports whether memberID is IDPrefix followed by an ordinal, or by
+// a member slot when Slots is set. A slot pattern admits no ordinal, so it
+// can share its prefix with listed members whose IDs end in one.
 func (p MemberPattern) Matches(memberID string) bool {
-	return p.IDPrefix != "" && strings.HasPrefix(memberID, p.IDPrefix) && IsOrdinal(memberID[len(p.IDPrefix):])
+	suffix, found := strings.CutPrefix(memberID, p.IDPrefix)
+	if p.IDPrefix == "" || !found {
+		return false
+	}
+	if p.Slots {
+		return IsMemberSlot(suffix)
+	}
+	return IsOrdinal(suffix)
 }
 
 // IsOrdinal reports whether s is a non-negative decimal without leading zeros.
@@ -183,6 +194,15 @@ func IsOrdinal(s string) bool {
 		}
 	}
 	return true
+}
+
+var memberSlot = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?-[ab]$`)
+
+// IsMemberSlot reports whether s is one of a host's two member slots: the
+// host's name, a hyphen, and a or b. The second slot lets a new member start
+// on the host before the old one stops.
+func IsMemberSlot(s string) bool {
+	return memberSlot.MatchString(s)
 }
 
 // LookupMember returns the listed member with memberID, or else the member a

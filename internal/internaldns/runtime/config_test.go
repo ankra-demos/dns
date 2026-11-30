@@ -419,18 +419,52 @@ func TestControlPlaneValidatesMemberPatterns(t *testing.T) {
 	}
 }
 
+func TestControlPlaneAcceptsSlotPatternBesideListedOrdinals(t *testing.T) {
+	c := Config{
+		NATS:           transport.Config{URL: "nats://fixture:4222", AllowInsecure: true},
+		Stream:         transport.StreamConfig{Name: "DNS", SnapshotsBucket: "DNS_BOOTSTRAP"},
+		Projects:       []ProjectConfig{{ProjectUID: "p1", Namespace: "n1"}},
+		Members:        []model.Member{{MemberID: "regional-us-east-1-0", Role: "regional"}, {MemberID: "node-us-east-1-0", Role: "node"}},
+		MemberPatterns: []model.MemberPattern{{Role: "node", IDPrefix: "node-us-east-1-", Slots: true}},
+	}
+	if err := c.Validate("control-plane"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestControlPlaneRefusesSlotPatternThatAdmitsListedSlot(t *testing.T) {
+	c := Config{
+		NATS:           transport.Config{URL: "nats://fixture:4222", AllowInsecure: true},
+		Stream:         transport.StreamConfig{Name: "DNS", SnapshotsBucket: "DNS_BOOTSTRAP"},
+		Projects:       []ProjectConfig{{ProjectUID: "p1", Namespace: "n1"}},
+		Members:        []model.Member{{MemberID: "regional-us-east-1-0", Role: "regional"}, {MemberID: "node-us-east-1-h-a", Role: "node"}},
+		MemberPatterns: []model.MemberPattern{{Role: "node", IDPrefix: "node-us-east-1-", Slots: true}},
+	}
+	err := c.Validate("control-plane")
+	if err == nil || !strings.Contains(err.Error(), "admits listed member node-us-east-1-h-a") {
+		t.Fatalf("a slot pattern that admits a listed slot member: %v", err)
+	}
+}
+
 func TestConfigLoaderResolvesMemberIDFromPod(t *testing.T) {
-	t.Setenv("POD_NAME", "private-dns-node-4")
-	path := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(path, []byte(`{"agent":{"memberIDFrom":{"env":"POD_NAME","prefix":"node-east-"}}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	loaded, err := LoadConfig(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if loaded.Agent.MemberID != "node-east-4" || loaded.Agent.ReplicaID != "node-east-4" {
-		t.Fatalf("member %q replica %q", loaded.Agent.MemberID, loaded.Agent.ReplicaID)
+	for pod, tc := range map[string]struct{ memberIDFrom, want string }{
+		"private-dns-node-4":           {`{"env":"POD_NAME","prefix":"node-east-"}`, "node-east-4"},
+		"private-dns-node-compute-1-a": {`{"env":"POD_NAME","trimPrefix":"private-dns-node-","prefix":"node-east-"}`, "node-east-compute-1-a"},
+	} {
+		t.Run(pod, func(t *testing.T) {
+			t.Setenv("POD_NAME", pod)
+			path := filepath.Join(t.TempDir(), "config.json")
+			if err := os.WriteFile(path, []byte(`{"agent":{"memberIDFrom":`+tc.memberIDFrom+`}}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			loaded, err := LoadConfig(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if loaded.Agent.MemberID != tc.want || loaded.Agent.ReplicaID != tc.want {
+				t.Fatalf("member %q replica %q, want %q", loaded.Agent.MemberID, loaded.Agent.ReplicaID, tc.want)
+			}
+		})
 	}
 }
 

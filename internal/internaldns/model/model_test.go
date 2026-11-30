@@ -152,7 +152,7 @@ func TestNextWriterEpochOutranksEveryEarlierWriter(t *testing.T) {
 
 func TestMemberPatternAdmitsOnlyOrdinals(t *testing.T) {
 	p := MemberPattern{Role: "node", IDPrefix: "node-east-"}
-	for id, want := range map[string]bool{"node-east-0": true, "node-east-12": true, "node-east-": false, "node-east-01": false, "node-east-x": false, "node-east-2-serving": false, "regional-east-0": false} {
+	for id, want := range map[string]bool{"node-east-0": true, "node-east-12": true, "node-east-": false, "node-east-01": false, "node-east-x": false, "node-east-2-serving": false, "node-east-host-a": false, "regional-east-0": false} {
 		if got := p.Matches(id); got != want {
 			t.Errorf("Matches(%q) = %v, want %v", id, got, want)
 		}
@@ -162,5 +162,38 @@ func TestMemberPatternAdmitsOnlyOrdinals(t *testing.T) {
 	}
 	if m, ok := LookupMember(nil, []MemberPattern{p}, "node-east-4"); !ok || m.ReplicaID != "node-east-4" || m.Role != "node" {
 		t.Fatalf("pattern member = %#v %v", m, ok)
+	}
+}
+
+func TestMemberPatternAdmitsMemberSlots(t *testing.T) {
+	p := MemberPattern{Role: "node", IDPrefix: "node-us-east-1-", Slots: true}
+	for id, want := range map[string]bool{
+		"node-us-east-1-pdns-ha-07-control-plane-a": true,
+		"node-us-east-1-pdns-ha-07-control-plane-b": true,
+		"node-us-east-1-7-a":                        true,
+		"node-us-east-1-0":                          false,
+		"node-us-east-1-12":                         false,
+		"node-us-east-1-":                           false,
+		"node-us-east-1-a":                          false,
+		"node-us-east-1-h":                          false,
+		"node-us-east-1-h-c":                        false,
+		"node-us-east-1--a":                         false,
+		"node-us-east-1-h--a":                       false,
+		"node-us-east-1-H-a":                        false,
+		"node-us-east-1-h.internal-a":               false,
+		"node-us-east-1-h-a-0":                      false,
+		"node-us-west-1-h-a":                        false,
+		"regional-us-east-1-h-a":                    false,
+	} {
+		if got := p.Matches(id); got != want {
+			t.Errorf("Matches(%q) = %v, want %v", id, got, want)
+		}
+	}
+	listed := []Member{{MemberID: "node-us-east-1-0", ReplicaID: "r", Role: "node"}}
+	if m, ok := LookupMember(listed, []MemberPattern{p}, "node-us-east-1-0"); !ok || m.ReplicaID != "r" {
+		t.Fatalf("listed member = %#v %v", m, ok)
+	}
+	if m, ok := LookupMember(listed, []MemberPattern{p}, "node-us-east-1-h-a"); !ok || m.MemberID != "node-us-east-1-h-a" || m.ReplicaID != "node-us-east-1-h-a" || m.Role != "node" {
+		t.Fatalf("slot member = %#v %v", m, ok)
 	}
 }
