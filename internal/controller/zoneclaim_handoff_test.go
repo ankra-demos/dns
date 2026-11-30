@@ -106,6 +106,7 @@ func newHandoff(t *testing.T, projects ...string) *handoff {
 			Writer:     h.downstream,
 			Namespace:  handoffAccountingNS,
 			MaxEntries: 256,
+			Accounting: h.downstream,
 		},
 	}
 	h.zones.ZoneClaims.ZoneGone = h.zones.zoneGone

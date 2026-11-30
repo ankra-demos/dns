@@ -43,6 +43,10 @@ type ZoneClaims struct {
 	Namespace  string
 	MaxEntries int
 
+	// Accounting lists the accounting ConfigMaps and the authoritative
+	// cluster's zones when a claim set is first built.
+	Accounting client.Reader
+
 	// ZoneGone reports whether the zone bound to an entry no longer exists.
 	// It returns false unless the zone is definitely gone.
 	ZoneGone func(ctx context.Context, zone dnsv1alpha1.ZoneClaimZone) (bool, error)
@@ -95,6 +99,11 @@ func (z *ZoneClaims) Admit(ctx context.Context, claim dnsv1alpha1.ZoneClaimEntry
 		set, exists, err := z.get(ctx, setName)
 		if err != nil {
 			return err
+		}
+		if !exists {
+			if set.Spec.Entries, err = z.importZoneClaims(ctx, setName); err != nil {
+				return err
+			}
 		}
 		now := z.timeNow()
 		read := set.Spec.Entries
@@ -149,7 +158,12 @@ func (z *ZoneClaims) Admit(ctx context.Context, claim dnsv1alpha1.ZoneClaimEntry
 			if err := z.write(ctx, set, exists); err != nil {
 				return err
 			}
+			if !exists && len(read) > 0 {
+				log.FromContext(ctx).Info("imported a claim set from the accounting records",
+					"claimSet", setName, "entries", len(read))
+			}
 		}
+		observeZoneClaimSet(setName, entries)
 		final = entries
 		entry = entries[i]
 		blocker = nil
@@ -208,7 +222,11 @@ func (z *ZoneClaims) Release(ctx context.Context, claim dnsv1alpha1.ZoneClaimEnt
 			return nil
 		}
 		set.Spec.Entries = evaluateZoneClaims(slices.Delete(slices.Clone(set.Spec.Entries), i, i+1), z.timeNow())
-		return z.write(ctx, set, true)
+		if err := z.write(ctx, set, true); err != nil {
+			return err
+		}
+		observeZoneClaimSet(setName, set.Spec.Entries)
+		return nil
 	})
 }
 
