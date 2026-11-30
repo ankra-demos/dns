@@ -185,6 +185,15 @@ func IsOrdinal(s string) bool {
 	return true
 }
 
+var memberSlot = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?-[ab]$`)
+
+// IsMemberSlot reports whether s is one of a host's two member slots: the
+// host's name, a hyphen, and a or b. The second slot lets a new member start
+// on the host before the old one stops.
+func IsMemberSlot(s string) bool {
+	return memberSlot.MatchString(s)
+}
+
 // LookupMember returns the listed member with memberID, or else the member a
 // pattern admits under that ID.
 func LookupMember(members []Member, patterns []MemberPattern, memberID string) (Member, bool) {
