@@ -342,17 +342,21 @@ func TestZoneServedUnlessTheShadowIsDefinitelyGone(t *testing.T) {
 	h.createZone("p1", "apex", "example.com")
 	h.admitted("p1", "apex")
 	ctx := context.Background()
+	entry := func(name, project, namespace, zone string) dnsv1alpha1.ZoneClaimEntry {
+		return dnsv1alpha1.ZoneClaimEntry{Name: name, Zone: &dnsv1alpha1.ZoneClaimZone{Cluster: project, Namespace: namespace, Name: zone}}
+	}
 	for _, tc := range []struct {
-		name string
-		zone dnsv1alpha1.ZoneClaimZone
-		want bool
+		name  string
+		entry dnsv1alpha1.ZoneClaimEntry
+		want  bool
 	}{
-		{"shadow exists", dnsv1alpha1.ZoneClaimZone{Cluster: "p1", Namespace: "default", Name: "apex"}, true},
-		{"no shadow", dnsv1alpha1.ZoneClaimZone{Cluster: "p1", Namespace: "default", Name: "other"}, false},
-		{"namespace gone", dnsv1alpha1.ZoneClaimZone{Cluster: "p1", Namespace: "gone", Name: "apex"}, false},
-		{"cluster unreachable", dnsv1alpha1.ZoneClaimZone{Cluster: "p9", Namespace: "default", Name: "apex"}, true},
+		{"shadow exists", entry("example.com", "p1", "default", "apex"), true},
+		{"shadow serves another name", entry("b.example.com", "p1", "default", "apex"), false},
+		{"no shadow", entry("example.com", "p1", "default", "other"), false},
+		{"namespace gone", entry("example.com", "p1", "gone", "apex"), false},
+		{"cluster unreachable", entry("example.com", "p9", "default", "apex"), true},
 	} {
-		got, err := h.zones.zoneServed(ctx, tc.zone)
+		got, err := h.zones.zoneServed(ctx, tc.entry)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -475,7 +479,7 @@ func TestZoneServedReadsTheShadowUncached(t *testing.T) {
 			return c.Get(ctx, key, obj, opts...)
 		},
 	})
-	served, err := h.zones.zoneServed(context.Background(), dnsv1alpha1.ZoneClaimZone{Cluster: "p1", Namespace: "default", Name: "apex"})
+	served, err := h.zones.zoneServed(context.Background(), dnsv1alpha1.ZoneClaimEntry{Name: "example.com", Zone: &dnsv1alpha1.ZoneClaimZone{Cluster: "p1", Namespace: "default", Name: "apex"}})
 	if err != nil {
 		t.Fatal(err)
 	}

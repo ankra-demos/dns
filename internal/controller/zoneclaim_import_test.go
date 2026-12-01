@@ -347,3 +347,30 @@ func TestAStaleRecordForAnotherNameDoesNotRefuseTheZone(t *testing.T) {
 		}
 	}
 }
+
+func TestAStaleRecordOfAZoneNowForAnotherNameDoesNotBlockTheName(t *testing.T) {
+	for _, serving := range []bool{false, true} {
+		h := newHandoff(t, "p1", "p2")
+		ctx := context.Background()
+		if err := h.downstream.Create(ctx, accountingRecord("b.example.com", "p1/default/main", time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		h.createZone("p1", "main", "x.example.com")
+		if serving {
+			h.admitted("p1", "main")
+		}
+
+		got, _, err := h.zones.ZoneClaims.Admit(ctx, claimTestZone("p2", "shop", "b.example.com"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.State != dnsv1alpha1.ZoneClaimActive {
+			t.Fatalf("serving=%v: zone for b.example.com = %+v, want Active once the stale entry is dropped", serving, got)
+		}
+		for _, e := range claimSetEntries(t, h.downstream, "example.com") {
+			if e.Name == "b.example.com" && e.Project.Name == "p1" {
+				t.Errorf("serving=%v: the stale entry is still in the claim set: %+v", serving, e)
+			}
+		}
+	}
+}

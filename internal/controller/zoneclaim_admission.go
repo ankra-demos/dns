@@ -49,13 +49,15 @@ type ZoneClaims struct {
 	// which entries count as serving is decided once and never revisited.
 	Accounting client.Reader
 
-	// ZoneGone reports whether the zone bound to an entry no longer exists.
-	// It returns false unless the zone is definitely gone.
-	ZoneGone func(ctx context.Context, zone dnsv1alpha1.ZoneClaimZone) (bool, error)
+	// ZoneGone reports whether the zone bound to an entry no longer exists or
+	// no longer claims the entry's name. It returns false unless that is
+	// definite.
+	ZoneGone func(ctx context.Context, entry dnsv1alpha1.ZoneClaimEntry) (bool, error)
 
-	// ZoneServed reports whether the zone bound to an entry still has a shadow.
-	// It returns true unless the shadow is definitely gone.
-	ZoneServed func(ctx context.Context, zone dnsv1alpha1.ZoneClaimZone) (bool, error)
+	// ZoneServed reports whether the zone bound to an entry still has a shadow
+	// serving the entry's name. It returns true unless that shadow is
+	// definitely gone.
+	ZoneServed func(ctx context.Context, entry dnsv1alpha1.ZoneClaimEntry) (bool, error)
 
 	now func() metav1.Time
 }
@@ -131,7 +133,7 @@ func (z *ZoneClaims) Admit(ctx context.Context, claim dnsv1alpha1.ZoneClaimEntry
 			if b < 0 || entries[b].Zone == nil || entries[b].OperatorSeeded {
 				break
 			}
-			gone, err := z.ZoneGone(ctx, *entries[b].Zone)
+			gone, err := z.ZoneGone(ctx, entries[b])
 			if err != nil {
 				return err
 			}
@@ -139,7 +141,7 @@ func (z *ZoneClaims) Admit(ctx context.Context, claim dnsv1alpha1.ZoneClaimEntry
 				break
 			}
 			if z.ZoneServed != nil {
-				served, err := z.ZoneServed(ctx, *entries[b].Zone)
+				served, err := z.ZoneServed(ctx, entries[b])
 				if err != nil {
 					return err
 				}
@@ -199,7 +201,7 @@ func (z *ZoneClaims) stillServed(ctx context.Context, entry dnsv1alpha1.ZoneClai
 		if e.Name != entry.Name && !domainCovers(e.Name, entry.Name) && !domainCovers(entry.Name, e.Name) {
 			continue
 		}
-		served, err := z.ZoneServed(ctx, *e.Zone)
+		served, err := z.ZoneServed(ctx, e)
 		if err != nil {
 			return nil, err
 		}
@@ -396,7 +398,8 @@ func (r *DNSZoneReplicator) deleteShadowZone(ctx context.Context, strategy downs
 	return false, err
 }
 
-func (r *DNSZoneReplicator) zoneGone(ctx context.Context, zone dnsv1alpha1.ZoneClaimZone) (bool, error) {
+func (r *DNSZoneReplicator) zoneGone(ctx context.Context, entry dnsv1alpha1.ZoneClaimEntry) (bool, error) {
+	zone := *entry.Zone
 	cl, err := r.mgr.GetCluster(ctx, multicluster.ClusterName(zone.Cluster))
 	if err != nil {
 		log.FromContext(ctx).V(1).Info("cannot reach the cluster of a blocking zone; keeping its claim", "zone", zone, "error", err.Error())
@@ -411,10 +414,14 @@ func (r *DNSZoneReplicator) zoneGone(ctx context.Context, zone dnsv1alpha1.ZoneC
 		log.FromContext(ctx).V(1).Info("cannot read a blocking zone; keeping its claim", "zone", zone, "error", err.Error())
 		return false, nil
 	}
-	return zone.UID != "" && string(current.UID) != zone.UID, nil
+	if zone.UID != "" && string(current.UID) != zone.UID {
+		return true, nil
+	}
+	return normalizeDomainName(current.Spec.DomainName) != entry.Name, nil
 }
 
-func (r *DNSZoneReplicator) zoneServed(ctx context.Context, zone dnsv1alpha1.ZoneClaimZone) (bool, error) {
+func (r *DNSZoneReplicator) zoneServed(ctx context.Context, entry dnsv1alpha1.ZoneClaimEntry) (bool, error) {
+	zone := *entry.Zone
 	cl, err := r.mgr.GetCluster(ctx, multicluster.ClusterName(zone.Cluster))
 	if err != nil {
 		log.FromContext(ctx).V(1).Info("cannot reach the cluster of an overlapping zone; assuming it is still served", "zone", zone, "error", err.Error())
@@ -429,14 +436,16 @@ func (r *DNSZoneReplicator) zoneServed(ctx context.Context, zone dnsv1alpha1.Zon
 		log.FromContext(ctx).V(1).Info("cannot find the shadow of an overlapping zone; assuming it is still served", "zone", zone, "error", err.Error())
 		return true, nil
 	}
-	err = r.ZoneClaims.Reader.Get(ctx, client.ObjectKey{Namespace: md.Namespace, Name: md.Name}, &dnsv1alpha1.DNSZone{})
+	var shadow dnsv1alpha1.DNSZone
+	err = r.ZoneClaims.Reader.Get(ctx, client.ObjectKey{Namespace: md.Namespace, Name: md.Name}, &shadow)
 	if apierrors.IsNotFound(err) {
 		return false, nil
 	}
 	if err != nil {
 		log.FromContext(ctx).V(1).Info("cannot read the shadow of an overlapping zone; assuming it is still served", "zone", zone, "error", err.Error())
+		return true, nil
 	}
-	return true, nil
+	return normalizeDomainName(shadow.Spec.DomainName) == entry.Name, nil
 }
 
 func zoneRefused(zone *dnsv1alpha1.DNSZone) bool {

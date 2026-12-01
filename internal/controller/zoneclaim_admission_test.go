@@ -48,8 +48,8 @@ func newClaimTestClaims(t *testing.T, gone map[string]bool, objs ...client.Objec
 		Namespace:  claimTestNS,
 		MaxEntries: 256,
 		Accounting: cl,
-		ZoneGone: func(_ context.Context, z dnsv1alpha1.ZoneClaimZone) (bool, error) {
-			return gone[z.UID], nil
+		ZoneGone: func(_ context.Context, e dnsv1alpha1.ZoneClaimEntry) (bool, error) {
+			return gone[e.Zone.UID], nil
 		},
 		now: func() metav1.Time { return claimNow },
 	}, cl
@@ -271,7 +271,7 @@ func TestConcurrentAdmissionAtAPIServer(t *testing.T) {
 		Namespace:  claimTestNS,
 		MaxEntries: 256,
 		Accounting: cl,
-		ZoneGone:   func(context.Context, dnsv1alpha1.ZoneClaimZone) (bool, error) { return false, nil },
+		ZoneGone:   func(context.Context, dnsv1alpha1.ZoneClaimEntry) (bool, error) { return false, nil },
 	}
 
 	for round := range 20 {
