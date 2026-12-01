@@ -311,3 +311,39 @@ func TestAZoneServingUnderASeededNameKeepsServingWhenClaimsTurnOn(t *testing.T) 
 	h.createZone("p2", "b", "b.example.com")
 	h.refused("p2", "b")
 }
+
+func TestAStaleRecordForAnotherNameDoesNotAdmitTheZone(t *testing.T) {
+	z, _ := newClaimTestClaims(t, nil,
+		accountingRecord("a.example.com", "p2/default/owner", 3*time.Hour),
+		authoritativeZone("owner", "a.example.com"),
+		accountingRecord("b.example.com", "/p1/default/main", 2*time.Hour),
+		accountingRecord("x.a.example.com", "p1/default/main", time.Hour),
+	)
+
+	got := admitClaim(t, z, claimTestZone("p1", "main", "x.a.example.com"))
+	if got.Name != "x.a.example.com" || got.State != dnsv1alpha1.ZoneClaimContested || got.BlockedBy != "a.example.com" {
+		t.Fatalf("zone for x.a.example.com = %+v, want its own entry Contested by a.example.com", got)
+	}
+}
+
+func TestAStaleRecordForAnotherNameDoesNotRefuseTheZone(t *testing.T) {
+	z, cl := newClaimTestClaims(t, nil,
+		accountingRecord("shop.example.com", "p2/default/shop", 3*time.Hour),
+		accountingRecord("b.shop.example.com", "p1/default/main", 2*time.Hour),
+		accountingRecord("x.example.com", "p1/default/main", time.Hour),
+	)
+	zone := claimTestZone("p1", "main", "x.example.com")
+
+	got := admitClaim(t, z, zone)
+	if got.Name != "x.example.com" || got.State != dnsv1alpha1.ZoneClaimActive {
+		t.Fatalf("zone for x.example.com = %+v, want its own entry Active", got)
+	}
+	if err := z.Release(context.Background(), zone); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range claimSetEntries(t, cl, "example.com") {
+		if e.Name == "x.example.com" {
+			t.Errorf("release left the zone's entry behind: %+v", e)
+		}
+	}
+}

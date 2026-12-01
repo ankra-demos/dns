@@ -81,10 +81,11 @@ func zoneClaimFor(cluster string, zone *dnsv1alpha1.DNSZone) dnsv1alpha1.ZoneCla
 	}
 }
 
-func boundTo(e dnsv1alpha1.ZoneClaimEntry, zone *dnsv1alpha1.ZoneClaimZone) bool {
-	if e.Zone == nil {
+func boundTo(e, claim dnsv1alpha1.ZoneClaimEntry) bool {
+	if e.Zone == nil || e.Name != claim.Name {
 		return false
 	}
+	zone := claim.Zone
 	if e.Zone.UID != "" {
 		return e.Zone.UID == zone.UID
 	}
@@ -110,7 +111,7 @@ func (z *ZoneClaims) Admit(ctx context.Context, claim dnsv1alpha1.ZoneClaimEntry
 		now := z.timeNow()
 		read := set.Spec.Entries
 		entries := read
-		i := slices.IndexFunc(entries, func(e dnsv1alpha1.ZoneClaimEntry) bool { return boundTo(e, claim.Zone) })
+		i := slices.IndexFunc(entries, func(e dnsv1alpha1.ZoneClaimEntry) bool { return boundTo(e, claim) })
 		if i < 0 {
 			if len(entries) >= z.MaxEntries {
 				return errClaimSetFull
@@ -219,7 +220,7 @@ func (z *ZoneClaims) Release(ctx context.Context, claim dnsv1alpha1.ZoneClaimEnt
 		if err != nil || !exists {
 			return err
 		}
-		i := slices.IndexFunc(set.Spec.Entries, func(e dnsv1alpha1.ZoneClaimEntry) bool { return boundTo(e, claim.Zone) })
+		i := slices.IndexFunc(set.Spec.Entries, func(e dnsv1alpha1.ZoneClaimEntry) bool { return boundTo(e, claim) })
 		if i < 0 {
 			return nil
 		}
