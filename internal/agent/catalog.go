@@ -154,6 +154,15 @@ var catalog = []ReasonInfo{
 		ExpectedDuration: windowBackendProgramming,
 	},
 	{
+		Reason:         sharedutil.ReasonPendingPreviousZoneRemoval,
+		ConditionTypes: []string{sharedutil.CondAccepted, sharedutil.CondProgrammed},
+		Actionability:  ActionabilityTransient,
+		Explanation: "This zone now holds its domain, and is waiting for another project's zone that " +
+			"overlaps it to stop serving. It starts serving on its own within a few minutes.",
+		Remediation:      remediationWait,
+		ExpectedDuration: windowBackendProgramming,
+	},
+	{
 		Reason:         sharedutil.ReasonPendingDomainVerification,
 		ConditionTypes: []string{sharedutil.CondAccepted, sharedutil.CondProgrammed},
 		Actionability:  ActionabilityUser,
@@ -184,6 +193,18 @@ var catalog = []ReasonInfo{
 		Remediation: "Find the older record set holding this name and decide which one should survive — " +
 			"delete or rename the loser.",
 		Skill: SkillRecordNotOwner,
+	},
+	{
+		Reason:         sharedutil.ReasonDNSZoneInUse,
+		ConditionTypes: []string{sharedutil.CondAccepted, sharedutil.CondProgrammed},
+		Actionability:  ActionabilityUser,
+		Explanation: "Another zone already holds this domain, so this one is not served. When zone " +
+			"claims are on, the message says whether the other zone holds the same name, a parent, " +
+			"or a child, and this zone is retried every minute and starts serving once that zone is " +
+			"deleted. When zone claims are off, it is not retried.",
+		Remediation: "If the zone holding the domain is yours, delete it or use a different domain. " +
+			"Otherwise, with zone claims on, this zone serves once the other zone is deleted; with " +
+			"them off, delete and recreate this zone after that.",
 	},
 
 	// ------------------------------------------------------------- conflict
@@ -217,12 +238,19 @@ var catalog = []ReasonInfo{
 
 	// --------------------------------------------------------------- platform
 	{
-		Reason:         sharedutil.ReasonDNSZoneInUse,
-		ConditionTypes: []string{sharedutil.CondAccepted},
+		Reason:         sharedutil.ReasonClaimSetFull,
+		ConditionTypes: []string{sharedutil.CondAccepted, sharedutil.CondProgrammed},
 		Actionability:  ActionabilityPlatform,
-		Explanation: "Another zone already owns this domain in Datum's records, so this one cannot be " +
-			"provisioned. This is not something a customer can see or cause from their own project.",
+		Explanation: "The registered domain this zone belongs to already holds the most zones Datum " +
+			"records for one domain, so this zone cannot be admitted. It is retried every minute.",
 		Remediation: remediationEscalate,
+	},
+	{
+		Reason:         sharedutil.ReasonInvalidDomain,
+		ConditionTypes: []string{sharedutil.CondAccepted, sharedutil.CondProgrammed},
+		Actionability:  ActionabilityUser,
+		Explanation:    "The zone's name is a public suffix, such as co.uk, which no single zone can claim.",
+		Remediation:    "Create the zone for a domain registered under the suffix instead, such as example.co.uk.",
 	},
 }
 

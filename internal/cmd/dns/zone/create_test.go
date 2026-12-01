@@ -276,6 +276,13 @@ func TestCreateWaitStopsOnRejection(t *testing.T) {
 	if !strings.Contains(err.Error(), "DNSZone claimed by another resource") {
 		t.Errorf("error = %q, want the server's message", err.Error())
 	}
+	var ce *util.CLIError
+	if !asCLIError(err, &ce) {
+		t.Fatalf("error is not a CLIError: %v", err)
+	}
+	if !strings.Contains(ce.Fix(), "start serving once the other zone is gone") {
+		t.Errorf("fix = %q, want it to say the zone can still serve", ce.Fix())
+	}
 }
 
 func TestCreateWaitTimeout(t *testing.T) {
@@ -572,5 +579,42 @@ func TestCreateRejectsAnOversizedLabel(t *testing.T) {
 	assertExitCode(t, err, util.ExitUsage)
 	if !strings.Contains(err.Error(), "label longer than 63 characters") {
 		t.Errorf("error = %q, want it to name the label limit", err.Error())
+	}
+}
+
+func TestCreateKeepsWaitingWhileAnotherProjectsZoneIsWithdrawn(t *testing.T) {
+	fixedSuffix(t)
+	fastPolling(t)
+
+	gets := 0
+	c := newFakeClientWith(t, interceptor.Funcs{
+		Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if err := cl.Get(ctx, key, obj, opts...); err != nil {
+				return err
+			}
+			if z, isZone := obj.(*dnsv1alpha1.DNSZone); isZone {
+				gets++
+				if gets < 3 {
+					z.Status.Conditions = []metav1.Condition{{
+						Type:               "Accepted",
+						Status:             metav1.ConditionFalse,
+						Reason:             util.ReasonPendingPreviousZoneRemoval,
+						Message:            "Waiting for another project's zone for example.com to stop serving.",
+						LastTransitionTime: metav1.Now(),
+					}}
+					return nil
+				}
+				z.Status.Nameservers = []string{"ns1.example.net.", "ns2.example.net."}
+			}
+			return nil
+		},
+	}, zoneClass(DefaultZoneClass))
+	h := newHarness(t, c)
+
+	if err := h.run("zone", "create", "example.com", "--timeout", "5s"); err != nil {
+		t.Fatalf("zone create: %v", err)
+	}
+	if !strings.Contains(h.out.String(), "ns1.example.net.") {
+		t.Errorf("output = %q, want the nameservers once the wait ends", h.out.String())
 	}
 }

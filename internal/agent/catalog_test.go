@@ -24,11 +24,27 @@ func TestCatalogCoversEveryKnownReason(t *testing.T) {
 		sharedutil.ReasonPDNSError,
 		sharedutil.ReasonConflict,
 		sharedutil.ReasonPendingDomainVerification,
+		sharedutil.ReasonInvalidDomain,
+		sharedutil.ReasonClaimSetFull,
+		sharedutil.ReasonPendingPreviousZoneRemoval,
 	}
 	for _, reason := range want {
 		if _, ok := ExplainReason(reason); !ok {
 			t.Errorf("catalog has no entry for reason %q", reason)
 		}
+	}
+}
+
+func TestDNSZoneInUseIsTheCustomersToActOn(t *testing.T) {
+	info, ok := ExplainReason(sharedutil.ReasonDNSZoneInUse)
+	if !ok {
+		t.Fatal("catalog has no entry for DNSZoneInUse")
+	}
+	if info.Actionability != ActionabilityUser {
+		t.Errorf("actionability = %s, want %s", info.Actionability, ActionabilityUser)
+	}
+	if info.Remediation == remediationEscalate {
+		t.Error("remediation tells the customer to escalate, but a refused zone serves once the other zone is deleted")
 	}
 }
 

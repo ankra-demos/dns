@@ -42,9 +42,9 @@ func TestDiagnoseZone(t *testing.T) {
 		},
 		"platform fault": {
 			zone: zone("example.com",
-				cond(sharedutil.CondAccepted, "False", sharedutil.ReasonDNSZoneInUse, "already claimed")),
+				cond(sharedutil.CondAccepted, "False", sharedutil.ReasonClaimSetFull, "claim set full")),
 			wantHealthy:       false,
-			wantReason:        sharedutil.ReasonDNSZoneInUse,
+			wantReason:        sharedutil.ReasonClaimSetFull,
 			wantActionability: ActionabilityPlatform,
 		},
 	}

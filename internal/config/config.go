@@ -1,6 +1,8 @@
 package config
 
 import (
+	"fmt"
+
 	multiclusterproviders "go.miloapis.com/milo/pkg/multicluster-runtime"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/rest"
@@ -25,6 +27,42 @@ type DNSOperator struct {
 // +k8s:deepcopy-gen=true
 type ControllersConfig struct {
 	DNSRecordSetPowerDNS DNSRecordSetPowerDNSControllerConfig `json:"dnsRecordSetPowerDNS"`
+
+	DNSZoneReplicator DNSZoneReplicatorControllerConfig `json:"dnsZoneReplicator"`
+}
+
+// DNSZoneReplicatorControllerConfig tunes the controller that admits DNSZones
+// and mirrors them into the authoritative cluster.
+// +k8s:deepcopy-gen=true
+type DNSZoneReplicatorControllerConfig struct {
+	ZoneClaims ZoneClaimsConfig `json:"zoneClaims"`
+}
+
+// ZoneClaimsConfig controls admission through claim sets, which refuse a zone
+// for the same name as, a parent of, or a child of another project's zone.
+// +k8s:deepcopy-gen=true
+type ZoneClaimsConfig struct {
+	// Enabled admits zones through claim sets. When false, zones are admitted
+	// by exact name only.
+	Enabled bool `json:"enabled"`
+
+	// MaxEntries is the most entries one claim set holds, from 1 to 1024.
+	//
+	// +default=256
+	MaxEntries int `json:"maxEntries"`
+}
+
+// MaxZoneClaimEntries is the ZoneClaimSet schema's limit on entries.
+const MaxZoneClaimEntries = 1024
+
+func (c ZoneClaimsConfig) Validate() error {
+	if !c.Enabled {
+		return nil
+	}
+	if c.MaxEntries < 1 || c.MaxEntries > MaxZoneClaimEntries {
+		return fmt.Errorf("controllers.dnsZoneReplicator.zoneClaims.maxEntries must be from 1 to %d, got %d", MaxZoneClaimEntries, c.MaxEntries)
+	}
+	return nil
 }
 
 // DNSRecordSetPowerDNSControllerConfig tunes the controller that programs

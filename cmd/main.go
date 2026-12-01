@@ -189,6 +189,10 @@ func main() {
 	// Ensure defaults are applied even if the decoded config was empty/partial.
 	// (The scheme defaulting may already have done this, but this makes it explicit.)
 	config.SetObjectDefaults_DNSOperator(&serverConfig)
+	if err := serverConfig.Controllers.DNSZoneReplicator.ZoneClaims.Validate(); err != nil {
+		setupLog.Error(err, "invalid server config")
+		os.Exit(1)
+	}
 
 	setupLog.Info("server config", "config", serverConfig)
 
@@ -371,14 +375,24 @@ func main() {
 		// --- register controllers BEFORE starting provider/manager ---
 		if err := (&controller.DNSRecordSetReplicator{
 			DownstreamClient: downstreamCluster.GetClient(),
+			ZoneClaims:       serverConfig.Controllers.DNSZoneReplicator.ZoneClaims.Enabled,
 		}).SetupWithManager(mcmgr, downstreamCluster); err != nil {
 			setupLog.Error(err, "unable to create controller", "controller", "DNSRecordSetReplicator")
 			os.Exit(1)
 		}
-		if err := (&controller.DNSZoneReplicator{
+		zoneReplicator := &controller.DNSZoneReplicator{
 			DownstreamClient:    downstreamCluster.GetClient(),
 			AccountingNamespace: serverConfig.DownstreamResourceManagement.DNSZoneAccountingNamespace,
-		}).SetupWithManager(mcmgr, downstreamCluster); err != nil {
+		}
+		if claims := serverConfig.Controllers.DNSZoneReplicator.ZoneClaims; claims.Enabled {
+			zoneReplicator.ZoneClaims = &controller.ZoneClaims{
+				Reader:     downstreamCluster.GetAPIReader(),
+				Writer:     downstreamCluster.GetClient(),
+				Namespace:  serverConfig.DownstreamResourceManagement.DNSZoneAccountingNamespace,
+				MaxEntries: claims.MaxEntries,
+			}
+		}
+		if err := zoneReplicator.SetupWithManager(mcmgr, downstreamCluster); err != nil {
 			setupLog.Error(err, "unable to create controller", "controller", "DNSZoneReplicator")
 			os.Exit(1)
 		}

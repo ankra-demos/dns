@@ -244,6 +244,7 @@ func waitForNameservers(ctx context.Context, c client.Client, name, domain strin
 
 	var assigned []string
 	var rejected error
+	var rejectedReason string
 	var lastErr error
 	consecutive := 0
 
@@ -268,9 +269,10 @@ func waitForNameservers(ctx context.Context, c client.Client, name, domain strin
 			// An admission-rejected zone will never get nameservers; waiting
 			// out the timeout would hide the reason it failed.
 			if accepted := apimeta.FindStatusCondition(z.Status.Conditions, util.CondAccepted); accepted != nil &&
-				accepted.Status == metav1.ConditionFalse {
+				accepted.Status == metav1.ConditionFalse && accepted.Reason != util.ReasonPendingPreviousZoneRemoval {
 				rejected = util.NewCLIError(util.ExitInvalid,
 					fmt.Sprintf("the zone was rejected: %s", accepted.Message))
+				rejectedReason = accepted.Reason
 				return false, rejected
 			}
 
@@ -286,6 +288,13 @@ func waitForNameservers(ctx context.Context, c client.Client, name, domain strin
 	checkOnIt := "the zone was created — check on it with:\n       datumctl dns zone describe " + domain
 
 	switch {
+	case rejected != nil && rejectedReason == util.ReasonDNSZoneInUse:
+		return nil, util.NewCLIError(util.ExitInvalid, rejected.Error()).
+			WithFix("another zone holds this domain. If that zone is yours, delete it. This zone can\n" +
+				"       start serving once the other zone is gone; " + checkOnIt + "\n" +
+				"       To give up on it, remove it with:\n" +
+				"       datumctl dns zone delete " + domain).
+			WithCause(rejected)
 	case rejected != nil:
 		// DNSZoneInUse and its siblings are terminal: the object was created,
 		// is parked on Accepted=False, and will stay there. The user now owns

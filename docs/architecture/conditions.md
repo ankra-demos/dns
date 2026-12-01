@@ -62,7 +62,10 @@ retrying, and keeps failing, for as long as the cause stands.
 |---|---|---|---|
 | `NotOwner` | per-record `Programmed` | Another record set claimed this owner name first and holds it. | Whoever owns one of the two record sets removes their claim. |
 | `Conflict` | per-record `Programmed` | The backend refuses this record because it cannot coexist with data already at the name, such as a `CNAME` beside other types. | Remove the conflicting data, or move the record to another name. |
-| `DNSZoneInUse` | zone `Accepted` and `Programmed` | Another zone already claims this domain. | Release the other zone, or use a different domain. |
+| `DNSZoneInUse` | zone `Accepted` and `Programmed` | Another zone already claims this domain. With zone claims on, the message says whether another project's zone holds the same name, a parent, or a child, and the zone is retried every minute. | Delete the other zone if it's yours, or use a different domain. With zone claims on, the zone starts serving once the other zone is deleted. |
+| `InvalidDomain` | zone `Accepted` and `Programmed` | With zone claims on, the zone's name is a public suffix, such as `co.uk`. | Create the zone for a domain registered under the suffix. |
+| `ClaimSetFull` | zone `Accepted` and `Programmed` | With zone claims on, the zone's registered domain already holds `zoneClaims.maxEntries` zones. Retried every minute. | An operator raises the limit, or zones under the domain are deleted. |
+| `PendingPreviousZoneRemoval` | zone `Accepted` and `Programmed` | With zone claims on, the zone holds its domain and waits for another project's overlapping zone to stop serving. Retried every 10 seconds. | Nobody. It clears once the other zone's served copy is gone, normally within a few minutes. |
 | `TargetUnresolved` | ALIAS record set `TargetResolved` | An ALIAS target resolves to no A or AAAA address, so the name answers SERVFAIL. The record is still `Programmed`. | Whoever owns the target restores it, or the record set points at a live target. |
 
 `NotOwner` is the one most often mistaken for a transient state. It is not.

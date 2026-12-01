@@ -42,6 +42,9 @@ type DNSZoneReplicator struct {
 	DownstreamClient client.Client
 	// AccountingNamespace is the downstream namespace used for DNSZone ownership accounting.
 	AccountingNamespace string
+	// ZoneClaims admits zones through claim sets when set. Nil admits by
+	// exact name only.
+	ZoneClaims *ZoneClaims
 }
 
 const dnsZoneFinalizer = "dns.networking.miloapis.com/finalize-dnszone"
@@ -53,11 +56,18 @@ const dnsZoneFinalizer = "dns.networking.miloapis.com/finalize-dnszone"
 // +kubebuilder:rbac:groups=dns.networking.miloapis.com,resources=dnsrecordsets/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=networking.datumapis.com,resources=domains,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=networking.datumapis.com,resources=domains/status,verbs=get;list;watch
+// +kubebuilder:rbac:groups=dns.networking.miloapis.com,resources=zoneclaimsets,verbs=get;create;update
 // +kubebuilder:rbac:groups=core,resources=namespaces,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups=core,resources=configmaps,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
-func (r *DNSZoneReplicator) Reconcile(ctx context.Context, req mcreconcile.Request) (ctrl.Result, error) {
+func (r *DNSZoneReplicator) Reconcile(ctx context.Context, req mcreconcile.Request) (result ctrl.Result, err error) {
+	admitted := false
+	defer func() {
+		if admitted && err == nil && result.IsZero() {
+			result.RequeueAfter = zoneClaimRetryInterval
+		}
+	}()
 	lg := log.FromContext(ctx).WithValues("cluster", req.ClusterName, "namespace", req.Namespace, "name", req.Name)
 	ctx = log.IntoContext(ctx, lg)
 	lg.V(1).Info("reconcile start")
@@ -139,6 +149,12 @@ func (r *DNSZoneReplicator) Reconcile(ctx context.Context, req mcreconcile.Reque
 
 			// Cleanup zone accounting configmap once downstream is confirmed gone
 			lg.Info("downstream DNSZone confirmed deleted", "namespace", md.Namespace, "name", md.Name)
+			if r.ZoneClaims != nil {
+				if err := r.ZoneClaims.Release(ctx, zoneClaimFor(string(req.ClusterName), &upstream)); err != nil {
+					lg.Error(err, "failed to release zone claim; will retry")
+					return ctrl.Result{}, err
+				}
+			}
 			owner := fmt.Sprintf("%s/%s/%s", req.ClusterName, upstream.Namespace, upstream.Name)
 			if cerr := r.cleanupZoneAccounting(ctx, &upstream, owner); cerr != nil && !apierrors.IsNotFound(cerr) {
 				lg.Error(cerr, "failed to cleanup accounting configmap; will retry")
@@ -201,6 +217,17 @@ func (r *DNSZoneReplicator) Reconcile(ctx context.Context, req mcreconcile.Reque
 		return ctrl.Result{}, err
 	}
 
+	// Claims decide before the exact-name record, so a refused zone never
+	// takes the record from a project that holds the name.
+	if r.ZoneClaims != nil {
+		res, ok, cerr := r.admitZoneClaim(ctx, upstreamCl.GetClient(), strategy, eventClient, string(req.ClusterName), &upstream)
+		if cerr != nil || !ok {
+			return res, cerr
+		}
+		// A release or a dropped claim can demote this zone without touching it.
+		admitted = true
+	}
+
 	// 3) Ensure downstream shadow (only after class presence check)
 	owner := fmt.Sprintf("%s/%s/%s", req.ClusterName, upstream.Namespace, upstream.Name)
 	if owned, aerr := r.ensureZoneAccounting(ctx, &upstream, owner); aerr != nil {
@@ -245,6 +272,9 @@ func (r *DNSZoneReplicator) Reconcile(ctx context.Context, req mcreconcile.Reque
 				upstream.Name,
 			)
 		}
+		if r.ZoneClaims != nil {
+			return ctrl.Result{RequeueAfter: zoneClaimRetryInterval}, nil
+		}
 		return ctrl.Result{}, nil
 	}
 	// Ensure a matching Domain exists in the upstream cluster for this zone's domain name.
@@ -282,6 +312,17 @@ func (r *DNSZoneReplicator) Reconcile(ctx context.Context, req mcreconcile.Reque
 			return ctrl.Result{RequeueAfter: time.Minute}, nil
 		}
 		return ctrl.Result{}, err
+	}
+	if r.ZoneClaims != nil {
+		// Admission and shadow creation aren't atomic: a demotion or an
+		// overlapping zone's handoff between them withdraws the shadow.
+		res, ok, cerr := r.admitZoneClaim(ctx, upstreamCl.GetClient(), strategy, eventClient, string(req.ClusterName), &upstream)
+		if cerr != nil || !ok {
+			if cerr == nil {
+				_, cerr = r.deleteShadowZone(ctx, strategy, &upstream)
+			}
+			return res, cerr
+		}
 	}
 
 	// 4) First, refresh upstream status from downstream (populate nameservers)
@@ -943,6 +984,12 @@ func markPendingDomainVerification(upstream *dnsv1alpha1.DNSZone, zoneClass dnsv
 
 func (r *DNSZoneReplicator) SetupWithManager(mgr mcmanager.Manager, downstreamCl cluster.Cluster) error {
 	r.mgr = mgr
+	if r.ZoneClaims != nil && r.ZoneClaims.ZoneGone == nil {
+		r.ZoneClaims.ZoneGone = r.zoneGone
+	}
+	if r.ZoneClaims != nil && r.ZoneClaims.ZoneServed == nil {
+		r.ZoneClaims.ZoneServed = r.zoneServed
+	}
 
 	// Register field indexes used by this controller when listing DNSRecordSets
 	if err := mgr.GetFieldIndexer().IndexField(context.Background(),
