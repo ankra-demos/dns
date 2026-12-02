@@ -238,7 +238,7 @@ func TestConcurrentAdmissionAtAPIServer(t *testing.T) {
 	}
 	environment := &envtest.Environment{
 		BinaryAssetsDirectory: assets,
-		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd-authoritative")},
+		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd-authoritative"), filepath.Join("..", "..", "config", "crd", "bases", "dns.networking.miloapis.com_dnszones.yaml")},
 		ErrorIfCRDPathMissing: true,
 	}
 	cfg, err := environment.Start()
