@@ -32,7 +32,7 @@ const (
 var (
 	errInvalidDomain = errors.New("zone name has no registered domain")
 	errClaimSetFull  = errors.New("claim set is full")
-	errImportTooBig  = fmt.Errorf("%w: too many accounting records to import", errClaimSetFull)
+	errImportTooBig  = fmt.Errorf("%w: too many accounting records and platform zones to import", errClaimSetFull)
 	errStillServed   = errors.New("an overlapping zone of another project is still served")
 )
 

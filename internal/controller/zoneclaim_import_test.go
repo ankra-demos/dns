@@ -17,6 +17,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	dnsv1alpha1 "go.miloapis.com/dns/api/v1alpha1"
+	"go.miloapis.com/dns/internal/downstreamclient"
 )
 
 func accountingRecord(domain, owner string, age time.Duration) *corev1.ConfigMap {
@@ -30,11 +31,39 @@ func accountingRecord(domain, owner string, age time.Duration) *corev1.ConfigMap
 	}
 }
 
-func authoritativeZone(name, domain string) *dnsv1alpha1.DNSZone {
+func authoritativeZone(owner, domain string) []client.Object {
+	parts := strings.Split(owner, "/")
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		Name: "ns-" + parts[0] + "-" + parts[1] + "-" + parts[2],
+		Annotations: map[string]string{
+			downstreamclient.UpstreamOwnerClusterNameAnnotation: "cluster-" + parts[0],
+			downstreamclient.UpstreamOwnerNamespaceAnnotation:   parts[1],
+		},
+	}}
+	return []client.Object{ns, &dnsv1alpha1.DNSZone{
+		ObjectMeta: metav1.ObjectMeta{Namespace: ns.Name, Name: parts[2]},
+		Spec:       dnsv1alpha1.DNSZoneSpec{DomainName: domain},
+	}}
+}
+
+func platformZone(name, domain string) *dnsv1alpha1.DNSZone {
 	return &dnsv1alpha1.DNSZone{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "ns-authoritative", Name: name},
+		ObjectMeta: metav1.ObjectMeta{Namespace: "platform", Name: name},
 		Spec:       dnsv1alpha1.DNSZoneSpec{DomainName: domain},
 	}
+}
+
+func objects(groups ...any) []client.Object {
+	var out []client.Object
+	for _, g := range groups {
+		switch o := g.(type) {
+		case client.Object:
+			out = append(out, o)
+		case []client.Object:
+			out = append(out, o...)
+		}
+	}
+	return out
 }
 
 func admitClaim(t *testing.T, z *ZoneClaims, c dnsv1alpha1.ZoneClaimEntry) dnsv1alpha1.ZoneClaimEntry {
@@ -47,12 +76,12 @@ func admitClaim(t *testing.T, z *ZoneClaims, c dnsv1alpha1.ZoneClaimEntry) dnsv1
 }
 
 func TestImportKeepsAServingParentAndChildFromTwoProjectsActive(t *testing.T) {
-	z, cl := newClaimTestClaims(t, nil,
+	z, cl := newClaimTestClaims(t, nil, objects(
 		accountingRecord("example.com", "p1/default/parent", 2*time.Hour),
 		accountingRecord("shop.example.com", "p2/default/child", time.Hour),
-		authoritativeZone("parent", "example.com"),
-		authoritativeZone("child", "shop.example.com"),
-	)
+		authoritativeZone("p1/default/parent", "example.com"),
+		authoritativeZone("p2/default/child", "shop.example.com"),
+	)...)
 	parent := claimTestZone("p1", "parent", "example.com")
 	child := claimTestZone("p2", "child", "shop.example.com")
 
@@ -78,11 +107,11 @@ func TestImportKeepsAServingParentAndChildFromTwoProjectsActive(t *testing.T) {
 }
 
 func TestImportContestsAPendingChildOfAnotherProject(t *testing.T) {
-	z, _ := newClaimTestClaims(t, nil,
+	z, _ := newClaimTestClaims(t, nil, objects(
 		accountingRecord("example.com", "p1/default/parent", time.Hour),
 		accountingRecord("shop.example.com", "p2/default/child", 2*time.Hour),
-		authoritativeZone("parent", "example.com"),
-	)
+		authoritativeZone("p1/default/parent", "example.com"),
+	)...)
 
 	got := admitClaim(t, z, claimTestZone("p2", "child", "shop.example.com"))
 	if got.State != dnsv1alpha1.ZoneClaimContested || got.Reason != dnsv1alpha1.ZoneClaimParentClaimedByAnotherProject || got.PreexistingOverlap {
@@ -94,12 +123,12 @@ func TestImportContestsAPendingChildOfAnotherProject(t *testing.T) {
 }
 
 func TestImportKeepsAServingChildUnderASeededNameActive(t *testing.T) {
-	z, cl := newClaimTestClaims(t, nil,
+	z, cl := newClaimTestClaims(t, nil, objects(
 		accountingRecord("example.com", "reserved", 2*time.Hour),
 		accountingRecord("shop.example.com", "p1/default/shop", time.Hour),
 		accountingRecord("pending.example.com", "p2/default/pending", 3*time.Hour),
-		authoritativeZone("shop", "shop.example.com"),
-	)
+		authoritativeZone("p1/default/shop", "shop.example.com"),
+	)...)
 
 	if got := admitClaim(t, z, claimTestZone("p1", "shop", "shop.example.com")); got.State != dnsv1alpha1.ZoneClaimActive {
 		t.Fatalf("serving child under a seeded name = %+v, want Active", got)
@@ -131,16 +160,16 @@ func TestImportKeepsAnOperatorReservationReserved(t *testing.T) {
 }
 
 func TestImportOrdersServingEntriesFirst(t *testing.T) {
-	z, cl := newClaimTestClaims(t, nil,
+	z, cl := newClaimTestClaims(t, nil, objects(
 		accountingRecord("old-pending.example.com", "p1/default/old-pending", 3*time.Hour),
 		accountingRecord("b.example.com", "p1/default/b", time.Hour),
 		accountingRecord("a.example.com", "p1/default/a", time.Hour),
 		accountingRecord("older.example.com", "p1/default/older", 2*time.Hour),
 		accountingRecord("other.example.org", "p1/default/other", 4*time.Hour),
-		authoritativeZone("b", "b.example.com"),
-		authoritativeZone("a", "a.example.com"),
-		authoritativeZone("older", "older.example.com"),
-	)
+		authoritativeZone("p1/default/b", "b.example.com"),
+		authoritativeZone("p1/default/a", "a.example.com"),
+		authoritativeZone("p1/default/older", "older.example.com"),
+	)...)
 	admitClaim(t, z, claimTestZone("p1", "a", "a.example.com"))
 
 	entries := claimSetEntries(t, cl, "example.com")
@@ -313,12 +342,12 @@ func TestAZoneServingUnderASeededNameKeepsServingWhenClaimsTurnOn(t *testing.T) 
 }
 
 func TestAStaleRecordForAnotherNameDoesNotAdmitTheZone(t *testing.T) {
-	z, _ := newClaimTestClaims(t, nil,
+	z, _ := newClaimTestClaims(t, nil, objects(
 		accountingRecord("a.example.com", "p2/default/owner", 3*time.Hour),
-		authoritativeZone("owner", "a.example.com"),
+		authoritativeZone("p2/default/owner", "a.example.com"),
 		accountingRecord("b.example.com", "/p1/default/main", 2*time.Hour),
 		accountingRecord("x.a.example.com", "p1/default/main", time.Hour),
-	)
+	)...)
 
 	got := admitClaim(t, z, claimTestZone("p1", "main", "x.a.example.com"))
 	if got.Name != "x.a.example.com" || got.State != dnsv1alpha1.ZoneClaimContested || got.BlockedBy != "a.example.com" {
@@ -373,4 +402,59 @@ func TestAStaleRecordOfAZoneNowForAnotherNameDoesNotBlockTheName(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestImportDoesNotLendAPlatformZoneToAProjectsRecord(t *testing.T) {
+	z, cl := newClaimTestClaims(t, nil,
+		accountingRecord("example.com", "p2/default/apex", time.Hour),
+		accountingRecord("shop.example.com", "p1/default/shop", 2*time.Hour),
+		platformZone("apex", "example.com"),
+	)
+
+	got := admitClaim(t, z, claimTestZone("p2", "apex", "example.com"))
+	if got.State != dnsv1alpha1.ZoneClaimContested || got.PreexistingOverlap {
+		t.Fatalf("project zone for a platform-served name = %+v, want Contested without preexistingOverlap", got)
+	}
+	entries := claimSetEntries(t, cl, "example.com")
+	if !entries[0].OperatorSeeded || entries[0].Name != "example.com" || entries[0].State != dnsv1alpha1.ZoneClaimReserved {
+		t.Fatalf("first entry = %+v, want the platform zone's name seeded and Reserved", entries[0])
+	}
+	if shop := admitClaim(t, z, claimTestZone("p1", "shop", "shop.example.com")); shop.State != dnsv1alpha1.ZoneClaimContested || shop.BlockedBy != "example.com" {
+		t.Fatalf("pending zone under a platform-served name = %+v, want Contested by example.com", shop)
+	}
+}
+
+func TestImportCountsOnlyTheOwnersShadowAsServing(t *testing.T) {
+	z, cl := newClaimTestClaims(t, nil, objects(
+		accountingRecord("a.example.com", "p2/default/a", 2*time.Hour),
+		authoritativeZone("p1/default/a", "a.example.com"),
+		accountingRecord("b.example.com", "p1/default/b", time.Hour),
+		authoritativeZone("p1/default/b", "b.example.com"),
+	)...)
+	admitClaim(t, z, claimTestZone("p1", "b", "b.example.com"))
+
+	entries := claimSetEntries(t, cl, "example.com")
+	if len(entries) != 2 || entries[0].Name != "b.example.com" {
+		t.Fatalf("entries = %+v, want the zone its owner serves ahead of a record whose name another zone serves", entries)
+	}
+}
+
+func TestAProjectZoneForAPlatformServedNameIsRefusedWhenClaimsTurnOn(t *testing.T) {
+	h := newHandoff(t, "p1")
+	ctx := context.Background()
+	claims := h.zones.ZoneClaims
+	h.zones.ZoneClaims = nil
+	if err := h.downstream.Create(ctx, platformZone("apex", "example.com")); err != nil {
+		t.Fatal(err)
+	}
+	h.setVerified(false, "p1")
+	h.createZone("p1", "apex", "example.com")
+	h.reconcileZone("p1", "apex")
+	if h.shadowExists("p1", "apex") {
+		t.Fatal("p1/apex serves before claim sets are turned on")
+	}
+
+	h.setVerified(true, "p1")
+	h.zones.ZoneClaims = claims
+	h.refused("p1", "apex")
 }

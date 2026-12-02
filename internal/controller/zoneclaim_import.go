@@ -10,11 +10,14 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	dnsv1alpha1 "go.miloapis.com/dns/api/v1alpha1"
+	"go.miloapis.com/dns/internal/downstreamclient"
 )
 
 var zoneClaimPreexistingOverlap = prometheus.NewGaugeVec(prometheus.GaugeOpts{
@@ -41,9 +44,10 @@ func observeZoneClaimSet(name string, entries []dnsv1alpha1.ZoneClaimEntry) {
 }
 
 type importedClaim struct {
-	entry     dnsv1alpha1.ZoneClaimEntry
-	serving   bool
-	configMap *corev1.ConfigMap
+	entry   dnsv1alpha1.ZoneClaimEntry
+	serving bool
+	created metav1.Time
+	source  string
 }
 
 // importZoneClaims builds the entries of a claim set from the per-name
@@ -64,7 +68,7 @@ func (z *ZoneClaims) importZoneClaims(ctx context.Context, setName string) ([]dn
 		if rd, err := registeredDomain(name); err != nil || rd != setName {
 			continue
 		}
-		imported = append(imported, importedClaim{entry: importedZoneClaim(name, cm.Data["owner"]), configMap: cm})
+		imported = append(imported, importedClaim{entry: importedZoneClaim(name, cm.Data["owner"]), created: cm.CreationTimestamp, source: cm.Name})
 	}
 	if len(imported) == 0 {
 		return nil, nil
@@ -73,18 +77,35 @@ func (z *ZoneClaims) importZoneClaims(ctx context.Context, setName string) ([]dn
 		return nil, fmt.Errorf("%w: %d", errImportTooBig, len(imported))
 	}
 
-	var zones dnsv1alpha1.DNSZoneList
-	if err := z.Accounting.List(ctx, &zones); err != nil {
+	servedBy, platform, err := z.servingZones(ctx, setName)
+	if err != nil {
 		return nil, err
 	}
-	served := map[string]bool{}
-	for _, zone := range zones.Items {
-		if zone.Spec.Visibility != dnsv1alpha1.DNSZoneVisibilityPrivate {
-			served[normalizeDomainName(zone.Spec.DomainName)] = true
-		}
-	}
+	seeded := map[string]bool{}
 	for i := range imported {
-		imported[i].serving = imported[i].entry.OperatorSeeded || served[imported[i].entry.Name]
+		e := imported[i].entry
+		if e.OperatorSeeded {
+			imported[i].serving = true
+			seeded[e.Name] = true
+			continue
+		}
+		imported[i].serving = servedBy[e.Name][importedZoneOwner(*e.Zone)]
+	}
+	for _, zone := range platform {
+		name := normalizeDomainName(zone.Spec.DomainName)
+		if seeded[name] {
+			continue
+		}
+		seeded[name] = true
+		imported = append(imported, importedClaim{
+			entry:   dnsv1alpha1.ZoneClaimEntry{Name: name, OperatorSeeded: true},
+			serving: true,
+			created: zone.CreationTimestamp,
+			source:  name,
+		})
+	}
+	if len(imported) > z.MaxEntries {
+		return nil, fmt.Errorf("%w: %d", errImportTooBig, len(imported))
 	}
 
 	slices.SortFunc(imported, func(a, b importedClaim) int {
@@ -94,10 +115,10 @@ func (z *ZoneClaims) importZoneClaims(ctx context.Context, setName string) ([]dn
 			}
 			return 1
 		}
-		if c := a.configMap.CreationTimestamp.Compare(b.configMap.CreationTimestamp.Time); c != 0 {
+		if c := a.created.Compare(b.created.Time); c != 0 {
 			return c
 		}
-		return strings.Compare(a.configMap.Name, b.configMap.Name)
+		return strings.Compare(a.source, b.source)
 	})
 	entries := make([]dnsv1alpha1.ZoneClaimEntry, len(imported))
 	for i := range imported {
@@ -116,6 +137,64 @@ func (z *ZoneClaims) importZoneClaims(ctx context.Context, setName string) ([]dn
 		}
 	}
 	return entries, nil
+}
+
+// servingZones finds the public zones the authoritative cluster serves under
+// setName. A shadow is attributed to the upstream zone its namespace was
+// mapped from, so a name only counts as served for the zone that serves it. A
+// zone in a namespace no upstream maps to was declared on the platform itself.
+func (z *ZoneClaims) servingZones(ctx context.Context, setName string) (map[string]map[string]bool, []dnsv1alpha1.DNSZone, error) {
+	var zones dnsv1alpha1.DNSZoneList
+	if err := z.Accounting.List(ctx, &zones); err != nil {
+		return nil, nil, err
+	}
+	servedBy := map[string]map[string]bool{}
+	var platform []dnsv1alpha1.DNSZone
+	namespaces := map[string]*corev1.Namespace{}
+	for _, zone := range zones.Items {
+		if zone.Spec.Visibility == dnsv1alpha1.DNSZoneVisibilityPrivate {
+			continue
+		}
+		name := normalizeDomainName(zone.Spec.DomainName)
+		if rd, err := registeredDomain(name); err != nil || rd != setName {
+			continue
+		}
+		ns, ok := namespaces[zone.Namespace]
+		if !ok {
+			ns = &corev1.Namespace{}
+			if err := z.Accounting.Get(ctx, client.ObjectKey{Name: zone.Namespace}, ns); apierrors.IsNotFound(err) {
+				ns = nil
+			} else if err != nil {
+				return nil, nil, err
+			}
+			namespaces[zone.Namespace] = ns
+		}
+		cluster := ""
+		if ns != nil {
+			cluster = ns.Annotations[downstreamclient.UpstreamOwnerClusterNameAnnotation]
+		}
+		if cluster == "" {
+			platform = append(platform, zone)
+			continue
+		}
+		if servedBy[name] == nil {
+			servedBy[name] = map[string]bool{}
+		}
+		servedBy[name][mappedZoneOwner(cluster, ns.Annotations[downstreamclient.UpstreamOwnerNamespaceAnnotation], zone.Name)] = true
+	}
+	return servedBy, platform, nil
+}
+
+func importedZoneOwner(zone dnsv1alpha1.ZoneClaimZone) string {
+	return mappedZoneOwner("cluster-"+strings.ReplaceAll(zone.Cluster, "/", "_"), zone.Namespace, zone.Name)
+}
+
+// mappedZoneOwner keys a zone by the cluster annotation a mapped namespace
+// carries. Namespaces mapped before cluster names lost their leading slash
+// carry an extra "_".
+func mappedZoneOwner(clusterAnnotation, namespace, name string) string {
+	cluster := strings.TrimPrefix(strings.TrimPrefix(clusterAnnotation, "cluster-"), "_")
+	return cluster + "/" + namespace + "/" + name
 }
 
 // importedZoneClaim parses an accounting owner, "<cluster>/<namespace>/<zone>".
