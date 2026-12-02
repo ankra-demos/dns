@@ -46,10 +46,10 @@ func authoritativeZone(owner, domain string) []client.Object {
 	}}
 }
 
-func platformZone(name, domain string) *dnsv1alpha1.DNSZone {
+func platformApex() *dnsv1alpha1.DNSZone {
 	return &dnsv1alpha1.DNSZone{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "platform", Name: name},
-		Spec:       dnsv1alpha1.DNSZoneSpec{DomainName: domain},
+		ObjectMeta: metav1.ObjectMeta{Namespace: "platform", Name: "apex"},
+		Spec:       dnsv1alpha1.DNSZoneSpec{DomainName: "example.com"},
 	}
 }
 
@@ -408,7 +408,7 @@ func TestImportDoesNotLendAPlatformZoneToAProjectsRecord(t *testing.T) {
 	z, cl := newClaimTestClaims(t, nil,
 		accountingRecord("example.com", "p2/default/apex", time.Hour),
 		accountingRecord("shop.example.com", "p1/default/shop", 2*time.Hour),
-		platformZone("apex", "example.com"),
+		platformApex(),
 	)
 
 	got := admitClaim(t, z, claimTestZone("p2", "apex", "example.com"))
@@ -444,7 +444,7 @@ func TestAProjectZoneForAPlatformServedNameIsRefusedWhenClaimsTurnOn(t *testing.
 	ctx := context.Background()
 	claims := h.zones.ZoneClaims
 	h.zones.ZoneClaims = nil
-	if err := h.downstream.Create(ctx, platformZone("apex", "example.com")); err != nil {
+	if err := h.downstream.Create(ctx, platformApex()); err != nil {
 		t.Fatal(err)
 	}
 	h.setVerified(false, "p1")
@@ -460,7 +460,7 @@ func TestAProjectZoneForAPlatformServedNameIsRefusedWhenClaimsTurnOn(t *testing.
 }
 
 func TestImportSeedsAPlatformZoneInADomainWithNoRecords(t *testing.T) {
-	z, cl := newClaimTestClaims(t, nil, platformZone("apex", "example.com"))
+	z, cl := newClaimTestClaims(t, nil, platformApex())
 
 	got := admitClaim(t, z, claimTestZone("p2", "apex", "example.com"))
 	if got.State != dnsv1alpha1.ZoneClaimContested {
@@ -492,7 +492,7 @@ func TestImportAttributesAShadowInALabelledNamespaceToItsOwner(t *testing.T) {
 
 func TestAFirstProjectZoneForAPlatformServedNameIsRefused(t *testing.T) {
 	h := newHandoff(t, "p1")
-	if err := h.downstream.Create(context.Background(), platformZone("apex", "example.com")); err != nil {
+	if err := h.downstream.Create(context.Background(), platformApex()); err != nil {
 		t.Fatal(err)
 	}
 	h.createZone("p1", "apex", "example.com")
