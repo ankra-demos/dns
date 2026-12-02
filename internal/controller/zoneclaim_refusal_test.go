@@ -245,21 +245,32 @@ func TestZoneGoneOnlyWhenTheZoneIsDefinitelyGone(t *testing.T) {
 	live.Namespace = "default"
 	live.Name = "live"
 	live.UID = "uid-live"
+	live.Spec.DomainName = "Live.Example.com."
 	present := fake.NewClientBuilder().WithScheme(scheme).WithObjects(live).Build()
-	ref := func(name, uid string) dnsv1alpha1.ZoneClaimZone {
-		return dnsv1alpha1.ZoneClaimZone{Cluster: "p1", Namespace: "default", Name: name, UID: uid}
+	ref := func(name, uid string) dnsv1alpha1.ZoneClaimEntry {
+		return dnsv1alpha1.ZoneClaimEntry{
+			Name: "live.example.com",
+			Zone: &dnsv1alpha1.ZoneClaimZone{Cluster: "p1", Namespace: "default", Name: name, UID: uid},
+		}
+	}
+	otherName := func(e dnsv1alpha1.ZoneClaimEntry) dnsv1alpha1.ZoneClaimEntry {
+		e.Name = "other.example.com"
+		return e
 	}
 
 	for _, tc := range []struct {
 		name string
 		mgr  *oneClusterManager
-		zone dnsv1alpha1.ZoneClaimZone
+		zone dnsv1alpha1.ZoneClaimEntry
 		want bool
 	}{
 		{"deleted", &oneClusterManager{cl: readerCluster{reader: present}}, ref("missing", "uid-x"), true},
 		{"recreated", &oneClusterManager{cl: readerCluster{reader: present}}, ref("live", "uid-old"), true},
 		{"same zone", &oneClusterManager{cl: readerCluster{reader: present}}, ref("live", "uid-live"), false},
 		{"imported without a UID", &oneClusterManager{cl: readerCluster{reader: present}}, ref("live", ""), false},
+		{"imported for another name", &oneClusterManager{cl: readerCluster{reader: present}}, otherName(ref("live", "")), true},
+		{"cluster unreachable for another name", &oneClusterManager{err: errors.New("no such cluster")}, otherName(ref("live", "")), false},
+		{"read fails for another name", &oneClusterManager{cl: readerCluster{reader: failingReader{}}}, otherName(ref("live", "")), false},
 		{"cluster unreachable", &oneClusterManager{err: errors.New("no such cluster")}, ref("missing", "uid-x"), false},
 		{"read fails", &oneClusterManager{cl: readerCluster{reader: failingReader{}}}, ref("missing", "uid-x"), false},
 	} {

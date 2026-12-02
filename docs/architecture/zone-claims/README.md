@@ -131,7 +131,7 @@ Entry fields:
 | `state` | `Active`, `Reserved`, or `Contested`. Derived by [evaluation](#evaluating-a-claim-set). |
 | `reason`, `blockedBy` | Why a `Contested` entry is blocked, and, when another project's entry blocks it, that entry's name. |
 | `reservedUntil` | When a `Reserved` entry expires. |
-| `preexistingOverlap` | Set on entries imported from ConfigMaps that already overlapped another project's entry. Kept for as long as the entry exists, including while it's `Reserved`. See [Turning on claim sets](#turning-on-claim-sets). |
+| `preexistingOverlap` | Set on imported entries that already served and overlapped another project's serving entry at import. Kept for as long as the entry exists, including while it's `Reserved`. See [Turning on claim sets](#turning-on-claim-sets). |
 | `operatorSeeded` | An entry no zone can bind, used to keep a name out of reach. Always `Reserved`. |
 | `release` | A request from support to release the entry. Consumed by [normalization](#evaluating-a-claim-set). |
 | `lastRelease` | Who released the entry, why, and when. Kept for audit. |
@@ -140,7 +140,10 @@ Entry fields:
 
 A set holds at most `zoneClaims.maxEntries` entries. A zone that would exceed
 the cap isn't recorded; it reports `Accepted=False` with reason `ClaimSetFull`
-and retries on a timer.
+and retries on a timer. A registered domain with more accounting records and
+platform-declared zones than the cap can't be imported, and its zones report
+`ClaimSetFull` the same way.
+See [Turning on claim sets](#turning-on-claim-sets).
 
 ### Why one object per registered domain
 
@@ -338,7 +341,7 @@ Other `Accepted=False` reasons from admission:
 | Reason | Meaning |
 |--------|---------|
 | `InvalidDomain` | The zone's name is a public suffix and has no registered domain. |
-| `ClaimSetFull` | The registered domain's claim set is at `zoneClaims.maxEntries`. |
+| `ClaimSetFull` | The registered domain's claim set is at `zoneClaims.maxEntries`, or the domain has more accounting records and platform-declared zones than `zoneClaims.maxEntries` and can't be imported. Raise `maxEntries`, up to 1024. |
 | `PendingPreviousZoneRemoval` | The zone's entry is `Active`, and an overlapping zone of another project that lost its claim still has a shadow zone. |
 | `PendingDomainVerification` | The gate is on and no covering `Domain` is `Verified`. |
 
@@ -426,22 +429,52 @@ lazily. When `admitZoneClaim` finds no claim set for a registered domain, it
 lists the accounting ConfigMaps whose names are that domain or under it and
 builds the set from them:
 
-- Entries are ordered by ConfigMap `creationTimestamp`, then by name.
 - An `owner` that parses as `<cluster>/<namespace>/<zone>` becomes an entry for
   that zone, after the same cluster-name normalization `sameZoneOwner` applies.
-  The project and organization are looked up from the cluster.
-- An `owner` that doesn't parse is an operator-seeded claim and becomes an
-  `operatorSeeded` entry.
-- Imported entries have no `zone.uid`. Each zone records its UID the first
-  time it binds its entry.
-- Imported entries from different projects that overlap are all marked
+  The cluster name stands in for the project until projects are looked up from
+  the cluster.
+- An `owner` that doesn't parse as `<cluster>/<namespace>/<zone>` is an
+  operator's reservation and imports as an `operatorSeeded` entry.
+- An entry is **serving** if the authoritative cluster has a public shadow of
+  the entry's own zone for its name. A shadow is attributed to its upstream zone
+  through the cluster and namespace annotations on the namespace it was mapped
+  into, or the labels of the same names on a namespace mapped before they moved
+  to annotations. An operator-seeded entry is a reservation already in force, so
+  it counts as serving too. A ConfigMap alone doesn't mean serving: the
+  replicator writes it before the verification gate, so every pending,
+  unverified zone has one.
+- A public zone declared directly in the authoritative cluster, in a namespace
+  no upstream maps to, imports as an `operatorSeeded` entry for its name unless
+  one is already seeded, including in a registered domain with no ConfigMaps. It
+  never lends its serving status to a project's ConfigMap for the same name, so
+  that project's zone imports `Contested`. Remove the entry by hand if the
+  platform zone is later deleted.
+- Serving entries come first, then the rest. Each group is ordered by ConfigMap
+  `creationTimestamp`, then by name. A pending zone therefore never takes a
+  place ahead of a zone that serves, or ahead of an operator's reservation.
+- Imported entries have no `zone.uid`. Each zone binds its entry by cluster,
+  namespace, and name, and records its UID the first time it does.
+- Serving entries from different projects that overlap are all marked
   `preexistingOverlap`, so a parent and a child that both serve before claim
   sets are turned on keep serving. An operator-seeded entry counts as its own
   project here, so a zone that already serves under a seeded name keeps
-  serving, while every new claim under it stays blocked. A metric counts these
-  entries for review. An entry keeps `preexistingOverlap` for as long as it
+  serving, while every new claim under it stays blocked. An entry that isn't
+  serving is never marked, so a pending zone under another project's zone
+  imports `Contested`. An entry keeps `preexistingOverlap` for as long as it
   exists, including while it's `Reserved`, so deleting one of the zones never
   stops the other.
+- The gauge `dns_operator_zone_claim_preexisting_overlap_entries`, labeled by
+  `claim_set`, counts the marked entries for review. It's refreshed each time
+  the replicator admits or releases a zone in the set.
+- A registered domain with more entries to import than
+  `zoneClaims.maxEntries` isn't imported at all. Truncating would drop some
+  zones, and a dropped zone that comes back as a new arrival is evaluated
+  against the imported entries and can lose its place. Instead, no set is
+  created, and every zone in the registered domain reports `Accepted=False`
+  with reason `ClaimSetFull` and retries every minute. That refusal leaves the
+  shadow zone and its record sets in place, so zones that served keep serving.
+  Raise `maxEntries`, up to the schema's 1024, to import the set. A registered
+  domain with more than 1024 entries to import can't be imported.
 
 While the setting is on, the replicator keeps writing the exact-name ConfigMap
 for each admitted zone, and deletes it with the zone or once the zone loses
@@ -558,5 +591,6 @@ The verification cases across both operators are described in
 | A reservation lasts a fixed period. | It doesn't follow whether the domain is still delegated to the platform. |
 | A public suffix list update can move a registered domain boundary, so new zones look up a different set. | The list changes only with a dependency update. Check the diff of suffixes against existing claim sets before you upgrade. |
 | A busy registered domain causes update conflicts. | Conflicts retry. Sets are small and writes happen only on zone changes. |
+| A registered domain with more than 1024 accounting ConfigMaps and platform-declared zones can't be imported. | Its zones report `ClaimSetFull` and keep serving as they did, but no zone in it is admitted through claim sets. |
 
 [nso-design]: https://github.com/datum-cloud/network-services-operator/blob/main/docs/architecture/domain-verification-by-delegation.md

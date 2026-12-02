@@ -38,14 +38,18 @@ func newClaimTestClaims(t *testing.T, gone map[string]bool, objs ...client.Objec
 	if err := dnsv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
 	return &ZoneClaims{
 		Reader:     cl,
 		Writer:     cl,
 		Namespace:  claimTestNS,
 		MaxEntries: 256,
-		ZoneGone: func(_ context.Context, z dnsv1alpha1.ZoneClaimZone) (bool, error) {
-			return gone[z.UID], nil
+		Accounting: cl,
+		ZoneGone: func(_ context.Context, e dnsv1alpha1.ZoneClaimEntry) (bool, error) {
+			return gone[e.Zone.UID], nil
 		},
 		now: func() metav1.Time { return claimNow },
 	}, cl
@@ -234,7 +238,7 @@ func TestConcurrentAdmissionAtAPIServer(t *testing.T) {
 	}
 	environment := &envtest.Environment{
 		BinaryAssetsDirectory: assets,
-		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd-authoritative")},
+		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd-authoritative"), filepath.Join("..", "..", "config", "crd", "bases", "dns.networking.miloapis.com_dnszones.yaml")},
 		ErrorIfCRDPathMissing: true,
 	}
 	cfg, err := environment.Start()
@@ -266,7 +270,8 @@ func TestConcurrentAdmissionAtAPIServer(t *testing.T) {
 		Writer:     cl,
 		Namespace:  claimTestNS,
 		MaxEntries: 256,
-		ZoneGone:   func(context.Context, dnsv1alpha1.ZoneClaimZone) (bool, error) { return false, nil },
+		Accounting: cl,
+		ZoneGone:   func(context.Context, dnsv1alpha1.ZoneClaimEntry) (bool, error) { return false, nil },
 	}
 
 	for round := range 20 {

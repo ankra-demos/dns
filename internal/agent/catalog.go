@@ -242,7 +242,10 @@ var catalog = []ReasonInfo{
 		ConditionTypes: []string{sharedutil.CondAccepted, sharedutil.CondProgrammed},
 		Actionability:  ActionabilityPlatform,
 		Explanation: "The registered domain this zone belongs to already holds the most zones Datum " +
-			"records for one domain, so this zone cannot be admitted. It is retried every minute.",
+			"records for one domain, so this zone cannot be admitted. It is retried every minute. " +
+			"The same reason appears when zone claims are turned on for a domain that already has more " +
+			"zones than that limit: its claims can't be imported, so no new zone in it is admitted, " +
+			"while zones that already serve keep serving. An operator raises zoneClaims.maxEntries, up to 1024.",
 		Remediation: remediationEscalate,
 	},
 	{
