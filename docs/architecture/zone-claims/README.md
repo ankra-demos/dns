@@ -438,14 +438,17 @@ builds the set from them:
 - An entry is **serving** if the authoritative cluster has a public shadow of
   the entry's own zone for its name. A shadow is attributed to its upstream zone
   through the cluster and namespace annotations on the namespace it was mapped
-  into. An operator-seeded entry is a reservation already in force, so it counts
-  as serving too. A ConfigMap alone doesn't mean serving: the replicator writes
-  it before the verification gate, so every pending, unverified zone has one.
+  into, or the labels of the same names on a namespace mapped before they moved
+  to annotations. An operator-seeded entry is a reservation already in force, so
+  it counts as serving too. A ConfigMap alone doesn't mean serving: the
+  replicator writes it before the verification gate, so every pending,
+  unverified zone has one.
 - A public zone declared directly in the authoritative cluster, in a namespace
   no upstream maps to, imports as an `operatorSeeded` entry for its name unless
-  one is already seeded. It never lends its serving status to a project's
-  ConfigMap for the same name, so that project's zone imports `Contested`.
-  Remove the entry by hand if the platform zone is later deleted.
+  one is already seeded, including in a registered domain with no ConfigMaps. It
+  never lends its serving status to a project's ConfigMap for the same name, so
+  that project's zone imports `Contested`. Remove the entry by hand if the
+  platform zone is later deleted.
 - Serving entries come first, then the rest. Each group is ordered by ConfigMap
   `creationTimestamp`, then by name. A pending zone therefore never takes a
   place ahead of a zone that serves, or ahead of an operator's reservation.

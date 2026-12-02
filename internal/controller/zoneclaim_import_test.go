@@ -458,3 +458,43 @@ func TestAProjectZoneForAPlatformServedNameIsRefusedWhenClaimsTurnOn(t *testing.
 	h.zones.ZoneClaims = claims
 	h.refused("p1", "apex")
 }
+
+func TestImportSeedsAPlatformZoneInADomainWithNoRecords(t *testing.T) {
+	z, cl := newClaimTestClaims(t, nil, platformZone("apex", "example.com"))
+
+	got := admitClaim(t, z, claimTestZone("p2", "apex", "example.com"))
+	if got.State != dnsv1alpha1.ZoneClaimContested {
+		t.Fatalf("first project zone for a platform-served name = %+v, want Contested", got)
+	}
+	if entries := claimSetEntries(t, cl, "example.com"); !entries[0].OperatorSeeded || entries[0].Name != "example.com" {
+		t.Fatalf("first entry = %+v, want the platform zone's name seeded", entries[0])
+	}
+}
+
+func TestImportAttributesAShadowInALabelledNamespaceToItsOwner(t *testing.T) {
+	objs := authoritativeZone("p1/default/apex", "example.com")
+	ns := objs[0].(*corev1.Namespace)
+	ns.Labels, ns.Annotations = ns.Annotations, nil
+	z, cl := newClaimTestClaims(t, nil, objects(
+		accountingRecord("example.com", "p1/default/apex", time.Hour),
+		objs,
+	)...)
+
+	if got := admitClaim(t, z, claimTestZone("p1", "apex", "example.com")); got.State != dnsv1alpha1.ZoneClaimActive {
+		t.Fatalf("zone whose shadow namespace carries labels = %+v, want Active", got)
+	}
+	for _, e := range claimSetEntries(t, cl, "example.com") {
+		if e.OperatorSeeded {
+			t.Errorf("a labelled shadow was seeded as a platform zone: %+v", e)
+		}
+	}
+}
+
+func TestAFirstProjectZoneForAPlatformServedNameIsRefused(t *testing.T) {
+	h := newHandoff(t, "p1")
+	if err := h.downstream.Create(context.Background(), platformZone("apex", "example.com")); err != nil {
+		t.Fatal(err)
+	}
+	h.createZone("p1", "apex", "example.com")
+	h.refused("p1", "apex")
+}

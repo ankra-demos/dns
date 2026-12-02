@@ -70,9 +70,6 @@ func (z *ZoneClaims) importZoneClaims(ctx context.Context, setName string) ([]dn
 		}
 		imported = append(imported, importedClaim{entry: importedZoneClaim(name, cm.Data["owner"]), created: cm.CreationTimestamp, source: cm.Name})
 	}
-	if len(imported) == 0 {
-		return nil, nil
-	}
 	if len(imported) > z.MaxEntries {
 		return nil, fmt.Errorf("%w: %d", errImportTooBig, len(imported))
 	}
@@ -103,6 +100,9 @@ func (z *ZoneClaims) importZoneClaims(ctx context.Context, setName string) ([]dn
 			created: zone.CreationTimestamp,
 			source:  name,
 		})
+	}
+	if len(imported) == 0 {
+		return nil, nil
 	}
 	if len(imported) > z.MaxEntries {
 		return nil, fmt.Errorf("%w: %d", errImportTooBig, len(imported))
@@ -169,20 +169,33 @@ func (z *ZoneClaims) servingZones(ctx context.Context, setName string) (map[stri
 			}
 			namespaces[zone.Namespace] = ns
 		}
-		cluster := ""
-		if ns != nil {
-			cluster = ns.Annotations[downstreamclient.UpstreamOwnerClusterNameAnnotation]
-		}
-		if cluster == "" {
+		owner := mappedNamespaceOwner(ns)
+		if owner == nil {
 			platform = append(platform, zone)
 			continue
 		}
 		if servedBy[name] == nil {
 			servedBy[name] = map[string]bool{}
 		}
-		servedBy[name][mappedZoneOwner(cluster, ns.Annotations[downstreamclient.UpstreamOwnerNamespaceAnnotation], zone.Name)] = true
+		servedBy[name][mappedZoneOwner(owner[downstreamclient.UpstreamOwnerClusterNameAnnotation], owner[downstreamclient.UpstreamOwnerNamespaceAnnotation], zone.Name)] = true
 	}
 	return servedBy, platform, nil
+}
+
+// mappedNamespaceOwner returns the upstream owner a namespace was mapped from.
+// Namespaces mapped before owner metadata moved to annotations carry it as
+// labels.
+func mappedNamespaceOwner(ns *corev1.Namespace) map[string]string {
+	if ns == nil {
+		return nil
+	}
+	if ns.Annotations[downstreamclient.UpstreamOwnerClusterNameAnnotation] != "" {
+		return ns.Annotations
+	}
+	if ns.Labels[downstreamclient.UpstreamOwnerClusterNameAnnotation] != "" {
+		return ns.Labels
+	}
+	return nil
 }
 
 func importedZoneOwner(zone dnsv1alpha1.ZoneClaimZone) string {
