@@ -4,7 +4,9 @@ metadata:
   name: dns
   labels:
     app.kubernetes.io/name: dns
-automountServiceAccountToken: false
+# The manager is a controller: it lists and watches DNSZone and DNSRecordSet
+# through the Kubernetes API with this account's token (bound in rbac.yaml).
+automountServiceAccountToken: true
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -15,13 +17,12 @@ metadata:
   annotations:
     ankra.io/generated: "true"
 spec:
+  # One replica and Recreate: leader election is off and the PowerDNS database
+  # lives on the pod's emptyDir, so two pods would be two disagreeing servers.
   replicas: 1
   progressDeadlineSeconds: 600
   strategy:
-    type: RollingUpdate
-    rollingUpdate:
-      maxSurge: 1
-      maxUnavailable: 0
+    type: Recreate
   selector:
     matchLabels:
       app.kubernetes.io/name: dns
@@ -31,7 +32,7 @@ spec:
         app.kubernetes.io/name: dns
     spec:
       serviceAccountName: dns
-      automountServiceAccountToken: false
+      automountServiceAccountToken: true
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -40,10 +41,49 @@ spec:
           type: RuntimeDefault
       imagePullSecrets:
         - name: ankra-registry-pull
+      initContainers:
+        # A random key for the PowerDNS HTTP API, shared with the manager
+        # through the pdns-shared emptyDir (PDNS_API_KEY_FILE). The API only
+        # listens on loopback, so the key never leaves the pod.
+        - name: init-pdns-api-key
+          image: powerdns/pdns-auth-51:5.1.7
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              umask 022
+              head -c32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /run/pdns/api-key
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            runAsUser: 953
+            runAsGroup: 953
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: pdns-shared
+              mountPath: /run/pdns
       containers:
         - name: dns
           image: registry.ankra.cloud/org-ebd4ef7e-c8d3-408e-b539-7a6443df77a0/dns:${{ ankra.image_tag }}
           imagePullPolicy: IfNotPresent
+          command:
+            - /manager
+          # The downstream role reconciles DNSZone/DNSRecordSet in this
+          # cluster into the PowerDNS sidecar. Leader election is off (one
+          # replica); metrics are off, which also turns off the secure-metrics
+          # server that would need TLS certificates; no admission webhook
+          # runs in this role.
+          args:
+            - --role=downstream
+            - --controller-class=datum-external-global-dns
+            - --controller-class-type=powerdns
+            - --leader-elect=false
+            - --health-probe-bind-address=:8081
+            - --metrics-bind-address=0
           securityContext:
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
@@ -53,44 +93,44 @@ spec:
               drop:
                 - ALL
           ports:
-            - name: http
-              containerPort: 8443
+            - name: probes
+              containerPort: 8081
               protocol: TCP
           env:
             - name: ANKRA_RELEASE
               value: "${{ ankra.image_tag }}"
-            - name: DNS_MCP_TLS_CERT_FILE
+            - name: PDNS_API_URL
+              value: http://127.0.0.1:8082
+            - name: PDNS_API_KEY_FILE
+              value: /run/pdns/api-key
+            - name: POD_NAME
               valueFrom:
-                secretKeyRef:
-                  name: dns-env
-                  key: DNS_MCP_TLS_CERT_FILE
-                  optional: true
-            - name: DNS_MCP_TLS_KEY_FILE
-              valueFrom:
-                secretKeyRef:
-                  name: dns-env
-                  key: DNS_MCP_TLS_KEY_FILE
-                  optional: true
+                fieldRef:
+                  fieldPath: metadata.name
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: pdns-shared
+              mountPath: /run/pdns
+              readOnly: true
           startupProbe:
             httpGet:
               path: /healthz
-              port: http
-            failureThreshold: 150
+              port: probes
+            failureThreshold: 60
             periodSeconds: 2
             timeoutSeconds: 3
           livenessProbe:
-            tcpSocket:
-              port: http
+            httpGet:
+              path: /healthz
+              port: probes
             failureThreshold: 5
             periodSeconds: 10
             timeoutSeconds: 3
           readinessProbe:
             httpGet:
-              path: /healthz
-              port: http
+              path: /readyz
+              port: probes
             periodSeconds: 5
             timeoutSeconds: 3
           resources:
@@ -99,6 +139,72 @@ spec:
             requests:
               cpu: 100m
               memory: 256Mi
+        # PowerDNS Authoritative, the server the operator programs zones into
+        # (config/agent runs the same image beside the manager). It runs as the
+        # image's pdns user on unprivileged port 5353 with the config from
+        # pdns-config.yaml.
+        - name: pdns
+          image: powerdns/pdns-auth-51:5.1.7
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              exec pdns_server --config-dir=/etc/powerdns-ankra --api-key="$(cat /run/pdns/api-key)"
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            runAsUser: 953
+            runAsGroup: 953
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: dns
+              containerPort: 5353
+              protocol: UDP
+            - name: dns-tcp
+              containerPort: 5353
+              protocol: TCP
+          startupProbe:
+            tcpSocket:
+              port: dns-tcp
+            failureThreshold: 30
+            periodSeconds: 2
+            timeoutSeconds: 3
+          livenessProbe:
+            tcpSocket:
+              port: dns-tcp
+            failureThreshold: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            tcpSocket:
+              port: dns-tcp
+            periodSeconds: 10
+            timeoutSeconds: 3
+          resources:
+            limits:
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 128Mi
+          volumeMounts:
+            - name: pdns-shared
+              mountPath: /run/pdns
+            - name: lmdb
+              mountPath: /lmdb
+            - name: pdns-config
+              mountPath: /etc/powerdns-ankra
+              readOnly: true
       volumes:
         - name: tmp
           emptyDir: {}
+        - name: pdns-shared
+          emptyDir: {}
+        - name: lmdb
+          emptyDir: {}
+        - name: pdns-config
+          configMap:
+            name: dns-pdns-config

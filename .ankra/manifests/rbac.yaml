@@ -1,0 +1,80 @@
+# What the dns-operator manager needs in its downstream role (the default
+# --role): it reconciles DNSZone and DNSRecordSet objects into the PowerDNS
+# sidecar, reads DNSZoneClass, writes status and finalizers, and records
+# events.k8s.io events. Taken from the kubebuilder markers on
+# internal/controller/dnszone_downstream_controller.go and
+# dnsrecordset_downstream_controller.go; config/rbac/role.yaml is the superset
+# for every role (replicator, private-replicator), which this deployment does
+# not run.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: datum-dns-manager
+  labels:
+    app.kubernetes.io/name: dns
+rules:
+  - apiGroups:
+      - dns.networking.miloapis.com
+    resources:
+      - dnszones
+      - dnsrecordsets
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - update
+      - patch
+      - delete
+  - apiGroups:
+      - dns.networking.miloapis.com
+    resources:
+      - dnszones/status
+      - dnsrecordsets/status
+    verbs:
+      - get
+      - update
+      - patch
+  - apiGroups:
+      - dns.networking.miloapis.com
+    resources:
+      - dnszones/finalizers
+      - dnsrecordsets/finalizers
+    verbs:
+      - update
+  - apiGroups:
+      - dns.networking.miloapis.com
+    resources:
+      - dnszoneclasses
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - ""
+    resources:
+      - namespaces
+    verbs:
+      - get
+  - apiGroups:
+      - events.k8s.io
+    resources:
+      - events
+    verbs:
+      - create
+      - patch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: datum-dns-manager
+  labels:
+    app.kubernetes.io/name: dns
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: datum-dns-manager
+subjects:
+  - kind: ServiceAccount
+    name: dns
+    namespace: datum

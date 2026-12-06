@@ -11,8 +11,8 @@ spec:
   policyTypes:
     - Ingress
   ingress:
-    - from:
-        - podSelector: {}
     - ports:
-        - port: 8443
+        - port: 5353
+          protocol: UDP
+        - port: 5353
           protocol: TCP
