@@ -1,7 +1,9 @@
 # PowerDNS Authoritative configuration for the sidecar the dns-operator
 # programs. Adapted from config/agent/pdns.conf for one pod with no privileges:
-# it listens on 5353 (the Service maps 53 to it) so it runs as the unprivileged
-# pdns user instead of starting as root with NET_BIND_SERVICE, keeps its LMDB
+# it listens on 8080 (the Service maps 53 to it) so it runs as the unprivileged
+# pdns user instead of starting as root with NET_BIND_SERVICE. 8080 because
+# Ankra sets every declared containerPort and Service targetPort to the
+# application's target_port (8080) at deploy time. It keeps its LMDB
 # database on an emptyDir, and serves its HTTP API on loopback only, where only
 # the manager container in the same pod reaches it. Lightningstream (S3 zone
 # replication) and the ALIAS recursor are left out: neither is needed for the
@@ -21,7 +23,7 @@ data:
     socket-dir=/run/pdns
 
     local-address=0.0.0.0,::
-    local-port=5353
+    local-port=8080
 
     webserver=yes
     webserver-address=127.0.0.1

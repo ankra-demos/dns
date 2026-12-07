@@ -12,7 +12,7 @@ spec:
     - Ingress
   ingress:
     - ports:
-        - port: 5353
+        - port: 8080
           protocol: UDP
-        - port: 5353
+        - port: 8080
           protocol: TCP
