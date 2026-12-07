@@ -1,0 +1,44 @@
+# PowerDNS Authoritative configuration for the sidecar the dns-operator
+# programs. Adapted from config/agent/pdns.conf for one pod with no privileges:
+# it listens on 5353 (the Service maps 53 to it) so it runs as the unprivileged
+# pdns user instead of starting as root with NET_BIND_SERVICE, keeps its LMDB
+# database on an emptyDir, and serves its HTTP API on loopback only, where only
+# the manager container in the same pod reaches it. Lightningstream (S3 zone
+# replication) and the ALIAS recursor are left out: neither is needed for the
+# operator to start and program zones on a single-node playground.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dns-pdns-config
+  labels:
+    app.kubernetes.io/name: dns
+data:
+  pdns.conf: |
+    guardian=no
+    daemon=no
+    disable-syslog=yes
+    write-pid=no
+    socket-dir=/run/pdns
+
+    local-address=0.0.0.0,::
+    local-port=5353
+
+    webserver=yes
+    webserver-address=127.0.0.1
+    webserver-allow-from=127.0.0.1/32
+    webserver-port=8082
+    api=yes
+
+    expand-alias=no
+    zone-cache-refresh-interval=0
+    zone-metadata-cache-ttl=0
+
+    load-modules=liblmdbbackend.so
+    launch=lmdb
+    lmdb-filename=/lmdb/db
+    lmdb-shards=1
+    lmdb-random-ids=yes
+    lmdb-map-size=1000
+
+    loglevel=4
+    security-poll-suffix=
