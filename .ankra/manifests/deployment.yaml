@@ -92,10 +92,6 @@ spec:
             capabilities:
               drop:
                 - ALL
-          ports:
-            - name: probes
-              containerPort: 8081
-              protocol: TCP
           env:
             - name: ANKRA_RELEASE
               value: "${{ ankra.image_tag }}"
@@ -113,24 +109,27 @@ spec:
             - name: pdns-shared
               mountPath: /run/pdns
               readOnly: true
+          # The manager declares no containerPort: Ankra sets every declared
+          # containerPort to target_port (8080), which is PowerDNS's port in
+          # this pod. The probes name the health port by number instead.
           startupProbe:
             httpGet:
               path: /healthz
-              port: probes
+              port: 8081
             failureThreshold: 60
             periodSeconds: 2
             timeoutSeconds: 3
           livenessProbe:
             httpGet:
               path: /healthz
-              port: probes
+              port: 8081
             failureThreshold: 5
             periodSeconds: 10
             timeoutSeconds: 3
           readinessProbe:
             httpGet:
               path: /readyz
-              port: probes
+              port: 8081
             periodSeconds: 5
             timeoutSeconds: 3
           resources:
@@ -141,7 +140,7 @@ spec:
               memory: 256Mi
         # PowerDNS Authoritative, the server the operator programs zones into
         # (config/agent runs the same image beside the manager). It runs as the
-        # image's pdns user on unprivileged port 5353 with the config from
+        # image's pdns user on unprivileged port 8080 with the config from
         # pdns-config.yaml.
         - name: pdns
           image: powerdns/pdns-auth-51:5.1.7
@@ -162,10 +161,10 @@ spec:
                 - ALL
           ports:
             - name: dns
-              containerPort: 5353
+              containerPort: 8080
               protocol: UDP
             - name: dns-tcp
-              containerPort: 5353
+              containerPort: 8080
               protocol: TCP
           startupProbe:
             tcpSocket:
